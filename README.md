@@ -123,6 +123,9 @@ the figures are drawn from. Our results: KV4-draft acceptance at draft length 6 
 - GPTQ rounding also depends a little on the GPU: the uncorrected GPTQ draft gives 6.344 (W16KV8) on a 4090 and 6.299 on
   an RTX 6000 Ada, while with Steps 1 and 2 both land at ~6.00 (6.008 / 5.998). The poster check therefore allows ±0.06 pt
   for the uncorrected GPTQ numbers and ±0.02 pt for everything else.
+- The W8KV8 verifier's 8-bit weights are round-to-nearest, group 128, **asymmetric** in the RTN rows and **symmetric** in the
+  GPTQ row (that is how the poster's runs were made; `run_all.sh` passes `--w8-quant g128_sym` for that run). With an
+  asymmetric verifier the GPTQ W8KV8 row reads 6.357 → 6.024 instead of 6.378 → 6.009 (RTX 4090); the gain is similar.
 - References: Leviathan et al., ICML 2023 (speculative decoding); Tiwari et al., *QuantSpec*, ICML 2025; Frantar et al.,
   GPTQ, and Frantar et al., Marlin (GPTQ code used for the GPTQ draft).
 
