@@ -1,0 +1,441 @@
+"""Unit tests for the low-rank correction pipeline (scripts/lowrank_rot.py and helpers).
+
+Fast math tests run on CPU; the integration tests build a tiny random Qwen3 (2 layers, hidden 128) with the KV-quantization
+attention and need a GPU. Run from the repo root:
+    python -m unittest discover -s tests -v          (or: pytest tests)
+"""
+import math, os, sys, unittest
+from unittest import mock
+import torch
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
+import lowrank_rot as L                     # noqa: E402
+import tf_baseline as tfb                   # noqa: E402
+from accept_len import tokens_per_round, boot_diff   # noqa: E402
+
+GPU = torch.cuda.is_available()
+
+
+def rand_orth(n, k, seed=0):
+    return torch.linalg.qr(torch.randn(n, k, generator=torch.Generator().manual_seed(seed), dtype=torch.float64)).Q
+
+
+def rand_rot(k, seed=0):
+    Q = rand_orth(k, k, seed)
+    if torch.linalg.det(Q) < 0:
+        Q[:, 0] = -Q[:, 0]
+    return Q
+
+
+# --------------------------------------------------------------------------------------------------------------------------
+class TestQuantizer(unittest.TestCase):
+    def setUp(self):
+        self.W = torch.randn(64, 256, generator=torch.Generator().manual_seed(0))
+
+    def test_asym_error_and_levels(self):
+        q = L.quant_w4(self.W, "rtn_asym")
+        x, qx = self.W.reshape(64, 2, 128), q.reshape(64, 2, 128)
+        s = (x.amax(-1) - x.amin(-1)) / 15
+        self.assertTrue(((x - qx).abs() <= s[..., None] / 2 + 1e-6).all(), "RTN error must be <= half a step")
+        for r in range(4):
+            self.assertLessEqual(qx[r, 0].unique().numel(), 16)
+        self.assertTrue(torch.allclose(qx.amin(-1), x.amin(-1), atol=1e-6))   # asym grid hits the group minimum
+
+    def test_sym_grid(self):
+        q = L.quant_w4(self.W, "rtn_sym").reshape(64, 2, 128)
+        s = self.W.reshape(64, 2, 128).abs().amax(-1, keepdim=True) / 7
+        lev = q / s
+        self.assertTrue(torch.allclose(lev, lev.round(), atol=1e-4))
+        self.assertTrue((lev.round() >= -8).all() and (lev.round() <= 7).all())
+
+    def test_8bit_per_channel(self):
+        q = L.quant_w4(self.W, "rtn_asym", group=256, bits=8)
+        self.assertLessEqual(q[0].unique().numel(), 256)
+        self.assertLess((q - self.W).abs().max().item(), (self.W.amax(1) - self.W.amin(1)).max().item() / 255)
+
+    def test_8bit_finer_than_4bit(self):
+        e4 = (L.quant_w4(self.W, "rtn_asym") - self.W).pow(2).mean()
+        e8 = (L.quant_w4(self.W, "rtn_asym", bits=8) - self.W).pow(2).mean()
+        self.assertLess(e8, e4 / 100)
+
+    def test_w8_flag_parsing(self):
+        # regression: "g128_asym".endswith("sym") made the default W8 quantizer symmetric
+        self.assertEqual(L.w8_quant_cfg("g128_asym"), ("rtn_asym", 128))
+        self.assertEqual(L.w8_quant_cfg("g128_sym"), ("rtn_sym", 128))
+        self.assertEqual(L.w8_quant_cfg("chan_asym"), ("rtn_asym", 0))
+        self.assertEqual(L.w8_quant_cfg("chan_sym"), ("rtn_sym", 0))
+
+    def test_qlinear_uses_w8_config(self):
+        lin = torch.nn.Linear(256, 64, bias=False)
+        for name in ("g128_asym", "g128_sym", "chan_asym", "chan_sym"):
+            sch, g = L.w8_quant_cfg(name)
+            with mock.patch.dict(L.W8Q, scheme=sch, group=g):
+                q = L.QLinear(lin, "rtn_asym", "0.q_proj", True, w8=True)
+            ref = L.quant_w4(lin.weight.data, sch, group=g or 256, bits=8).half()
+            self.assertTrue(torch.equal(q.w8, ref), name)
+        self.assertEqual(L.W8Q, dict(scheme="rtn_asym", group=128))   # default untouched
+
+
+# --------------------------------------------------------------------------------------------------------------------------
+class TestCorrection(unittest.TestCase):
+    def make(self, k=16, seed=0):
+        torch.manual_seed(seed)
+        lin = torch.nn.Linear(256, 128, bias=False)
+        q = L.QLinear(lin, "rtn_asym", "0.q_proj", True)
+        B, O = rand_orth(128, k, seed).float(), rand_rot(k, seed + 1).float()
+        q.set_corr(B, O)
+        with torch.no_grad():
+            q.A.normal_(0, 0.1)                         # move O away from O0 so the exp map is exercised
+        return q, lin
+
+    def test_R_parts_orthogonal(self):
+        q, _ = self.make()
+        with torch.no_grad():
+            q.Bp.add_(0.05 * torch.randn_like(q.Bp))   # B drifts during training; R_parts must re-orthonormalize
+        B, O = q.R_parts()
+        k = B.shape[1]
+        self.assertTrue(torch.allclose(B.T @ B, torch.eye(k), atol=1e-5))
+        self.assertTrue(torch.allclose(O.T @ O, torch.eye(k), atol=1e-5))
+        self.assertAlmostEqual(torch.linalg.det(O).item(), 1.0, places=4)
+
+    def test_forward_equals_dense_rotation(self):
+        q, lin = self.make()
+        x = torch.randn(5, 256)
+        L.WM.update(mode="w4", corr=True)
+        try:
+            y = q(x)
+        finally:
+            L.WM.update(mode="w16")
+        B, O = q.R_parts()
+        R = torch.eye(128) + B @ (O - torch.eye(B.shape[1])) @ B.T
+        y0 = x @ q.w4.float().T
+        self.assertTrue(torch.allclose(y, y0 @ R, atol=1e-4))
+        self.assertTrue(torch.allclose(R.T @ R, torch.eye(128), atol=1e-5))
+        self.assertTrue(torch.allclose(y.norm(dim=1), y0.norm(dim=1), rtol=1e-4))   # orthogonal: norms preserved
+
+    def test_identity_and_disabled_are_plain_w4(self):
+        q, lin = self.make()
+        x = torch.randn(3, 256)
+        y0 = x @ q.w4.float().T
+        L.WM.update(mode="w4", corr=False)
+        try:
+            self.assertTrue(torch.allclose(q(x), y0, atol=1e-5))
+            L.WM["corr"] = True
+            q.set_corr(rand_orth(128, 16).float(), torch.eye(16))
+            self.assertTrue(torch.allclose(q(x), y0, atol=1e-5))
+        finally:
+            L.WM.update(mode="w16", corr=True)
+
+    def test_verifier_modes(self):
+        lin = torch.nn.Linear(256, 128, bias=False)
+        q = L.QLinear(lin, "rtn_asym", "0.q_proj", True, w8=True)
+        x = torch.randn(2, 256)
+        L.WM.update(mode="w16", vw8=False)
+        self.assertTrue(torch.allclose(q(x), lin(x)))
+        L.WM["vw8"] = True
+        try:
+            self.assertTrue(torch.allclose(q(x), x @ q.w8.float().T, atol=1e-5))
+        finally:
+            L.WM["vw8"] = False
+
+    def test_set_mode_routing(self):
+        for m, mode, vw8 in (("draft", "w4", False), ("verify", "w16", True), ("cap", "w16", True), ("fp", "w16", True)):
+            L.set_mode(m)
+            self.assertEqual((L.WM["mode"], L.WM["vw8"], tfb.ST["mode"]), (mode, vw8, m), m)
+
+
+# --------------------------------------------------------------------------------------------------------------------------
+class TestStep1(unittest.TestCase):
+    def test_procrustes_optimal(self):
+        torch.manual_seed(0)
+        lin = torch.nn.Linear(256, 128, bias=False)
+        q = L.QLinear(lin, "rtn_asym", "0.q_proj", True)
+        X = torch.randn(512, 256) @ torch.diag(torch.linspace(3, 0.1, 256))
+        q.gram, q.n = (X.T @ X).double(), X.shape[0]
+        out = L.step1({"0.q_proj": q}, 8)
+        B, O = out["0.q_proj"]
+        B, O = B.double(), O.double()
+        k = B.shape[1]
+        self.assertEqual(k, 16)
+        self.assertTrue(torch.allclose(B.T @ B, torch.eye(k, dtype=B.dtype), atol=1e-6))
+        self.assertAlmostEqual(torch.linalg.det(O).item(), 1.0, places=5)
+        A, T = X.double() @ q.w4.double().T @ B, X.double() @ lin.weight.double().T @ B
+        obj = lambda R: (A @ R - T).pow(2).sum().item()
+        best = obj(O)
+        self.assertLessEqual(best, obj(torch.eye(k, dtype=B.dtype)) + 1e-6)
+        for s in range(20):
+            self.assertLessEqual(best, obj(rand_rot(k, s)) + 1e-6)
+        for s in range(5):                              # local optimality: small rotations do not help
+            E = 1e-3 * torch.randn(k, k, dtype=B.dtype, generator=torch.Generator().manual_seed(s))
+            self.assertLessEqual(best, obj(O @ torch.linalg.matrix_exp(E - E.T)) + 1e-9)
+        self.assertIsNone(q.gram)
+
+
+# --------------------------------------------------------------------------------------------------------------------------
+class TestLossAndSchedule(unittest.TestCase):
+    def test_divergences(self):
+        g = torch.Generator().manual_seed(0)
+        lv, ld = torch.randn(7, 50, generator=g).log_softmax(-1), torch.randn(7, 50, generator=g).log_softmax(-1)
+        p, q = lv.exp(), ld.exp()
+        self.assertTrue(torch.allclose(L.divergence(lv, ld, "fkl"), (p * (p.log() - q.log())).sum(-1), atol=1e-6))
+        self.assertTrue(torch.allclose(L.divergence(lv, ld, "rkl"), (q * (q.log() - p.log())).sum(-1), atol=1e-6))
+        tv = L.divergence(lv, ld, "tv")
+        self.assertTrue(torch.allclose(tv, (p - q).clamp(min=0).sum(-1), atol=1e-6))   # TV = sum of positive part
+        self.assertTrue(((tv >= 0) & (tv <= 1)).all())
+        for kind in ("fkl", "rkl", "tv"):
+            self.assertTrue((L.divergence(lv, ld, kind) >= -1e-7).all())
+            self.assertLess(L.divergence(lv, lv, kind).abs().max().item(), 1e-6)
+        self.assertTrue((L.divergence(lv, ld, "fkl") >= 2 * tv ** 2 - 1e-6).all())      # Pinsker
+
+    def test_schedules(self):
+        S = 100
+        self.assertAlmostEqual(L.lr_factor(0, S), 1 / 8)
+        self.assertAlmostEqual(L.lr_factor(7, S), 1.0)
+        self.assertAlmostEqual(L.lr_factor(8, S), 1.0)                         # cosine starts at the peak
+        self.assertAlmostEqual(L.lr_factor(S - 1, S), 0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * 91 / 92)))
+        self.assertAlmostEqual(L.lr_factor(8 + 46, S), 0.55)                   # halfway: (1 + floor) / 2
+        c = [L.lr_factor(t, S) for t in range(8, S)]
+        self.assertTrue(all(a >= b for a, b in zip(c, c[1:])))
+        self.assertTrue(all(L.lr_factor(t, S, "constant") == 1.0 for t in range(8, S)))
+        self.assertAlmostEqual(L.lr_factor(S - 1, S, "linear", floor=0.0), 1 / 92)   # floor is reached at t = steps, one past
+        self.assertAlmostEqual(L.lr_factor(S, S, "linear", floor=0.0), 0.0)          # the last update (historic behaviour)
+        self.assertAlmostEqual(L.lr_factor(0, S, warm=0), 1.0)                 # no warmup
+        self.assertTrue(all(0 < L.lr_factor(t, S, s) <= 1 for t in range(S) for s in ("cosine", "linear", "constant")))
+
+
+# --------------------------------------------------------------------------------------------------------------------------
+class TestAcceptLen(unittest.TestCase):
+    def brute(self, a, g):
+        """Average over starts t of E[tokens] = 1 + sum_j prod_{i<j} a[t+i]."""
+        T = len(a)
+        out = []
+        for t in range(T - g + 1):
+            e, run = 1.0, 1.0
+            for j in range(g):
+                run *= a[t + j]; e += run
+            out.append(e)
+        return sum(out) / len(out)
+
+    def test_matches_brute_force(self):
+        a = torch.rand(3, 40, generator=torch.Generator().manual_seed(0))
+        for g in (1, 2, 4, 8):
+            got = tokens_per_round(a, g)
+            for w in range(3):
+                self.assertAlmostEqual(got[w].item(), self.brute(a[w].tolist(), g), places=10)
+
+    def test_limits(self):
+        self.assertTrue(torch.allclose(tokens_per_round(torch.ones(2, 20), 5), torch.full((2,), 6.0, dtype=torch.float64)))
+        self.assertTrue(torch.allclose(tokens_per_round(torch.zeros(2, 20), 5), torch.ones(2, dtype=torch.float64)))
+        c = torch.full((1, 50), 0.8)
+        self.assertAlmostEqual(tokens_per_round(c, 4).item(), (1 - 0.8 ** 5) / (1 - 0.8), places=6)    # 0.8 stored in fp32   # geometric
+
+    def test_monte_carlo_agreement(self):
+        """Simulated accept/reject rounds with per-position acceptance alpha match the formula."""
+        g, a = 4, torch.rand(1, 64, generator=torch.Generator().manual_seed(1)) * 0.5 + 0.5
+        gen = torch.Generator().manual_seed(2)
+        tot, n = 0.0, 0
+        for t in range(64 - g + 1):
+            u = torch.rand(20000, g, generator=gen)
+            acc = (u < a[0, t:t + g]).int().cumprod(1).sum(1)
+            tot += (acc + 1).float().sum().item(); n += 20000
+        self.assertAlmostEqual(tot / n, tokens_per_round(a, g).item(), delta=0.01)
+
+    def test_boot_diff(self):
+        m, lo, hi = boot_diff([3.0] * 10, [1.0] * 10)
+        self.assertAlmostEqual(m, 2.0); self.assertAlmostEqual(lo, 2.0); self.assertAlmostEqual(hi, 2.0)
+        x = torch.randn(30, generator=torch.Generator().manual_seed(0))
+        m, lo, hi = boot_diff(x + 0.5, x * 0.9)
+        self.assertLessEqual(lo, m); self.assertLessEqual(m, hi)
+
+
+# --------------------------------------------------------------------------------------------------------------------------
+class TestStorage(unittest.TestCase):
+    def test_qsym(self):
+        from eval_corr_quant import qsym
+        B = rand_orth(256, 16).float()
+        for bits, tol in ((8, 1 / 127), (4, 1 / 7)):
+            Bq = qsym(B, bits)
+            self.assertEqual(Bq.shape, B.shape)
+            step = B.reshape(2, 128, 16).abs().amax(1, keepdim=True) / (2 ** (bits - 1) - 1)
+            self.assertTrue(((Bq - B).reshape(2, 128, 16).abs() <= step / 2 + 1e-7).all())
+
+    def test_load_corr_sign_fix(self):
+        """R_parts re-runs QR on B, which can flip column signs; load_corr must compensate so B O B^T is unchanged."""
+        from spec_mc import load_corr
+        import tempfile
+        torch.manual_seed(0)
+        lin = torch.nn.Linear(256, 128, bias=False)
+        q = L.QLinear(lin, "rtn_asym", "0.q_proj", True)
+        B = rand_orth(128, 16).float() * torch.tensor([1.0, -1.0] * 8)        # orthonormal, mixed signs
+        O = rand_rot(16, 3).float()
+        dev = "cuda" if GPU else "cpu"
+        with tempfile.NamedTemporaryFile(suffix=".pt") as f:
+            torch.save({"0.q_proj": (B, O)}, f.name)
+            with mock.patch.object(torch.Tensor, "cuda", lambda self, *a, **k: self.to(dev)):
+                load_corr({"0.q_proj": q}, f.name)
+        B2, O2 = q.R_parts()
+        self.assertTrue(torch.allclose((B2 @ O2 @ B2.T).cpu(), B @ O @ B.T, atol=1e-5))
+
+
+# --------------------------------------------------------------------------------------------------------------------------
+@unittest.skipUnless(GPU, "needs CUDA")
+class TestTinyModel(unittest.TestCase):
+    """End-to-end on a tiny random Qwen3 with the harness's KV-quantizing attention (T > 256 so KV4/KV8 are active)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from transformers import AttentionInterface, Qwen3Config, Qwen3ForCausalLM
+        tfb.ST.update(vq=True, shared=True, kaxis="ch", window="qs", sym=False, kgroup=128, bits=4)
+        AttentionInterface.register("kvq", tfb.kv_attention)
+        cfg = Qwen3Config(vocab_size=96, hidden_size=128, intermediate_size=256, num_hidden_layers=2, num_attention_heads=4,
+                          num_key_value_heads=2, head_dim=32, max_position_embeddings=1024, initializer_range=0.2,
+                          tie_word_embeddings=False)
+        cfg._attn_implementation = "kvq"
+        torch.manual_seed(0)
+        cls.model = Qwen3ForCausalLM(cfg).cuda().eval()
+        cls.model.requires_grad_(False)
+        I = torch.eye(32, device="cuda")
+        tfb.ST["R"] = {l: I.expand(2, 32, 32).contiguous() for l in range(2)}
+        tfb.ST["RinvT"] = tfb.ST["R"]
+        cls.mods = L.wrap(cls.model, "rtn_asym", w8=False)
+        g = torch.Generator().manual_seed(0)
+        cls.win = [torch.randint(0, 96, (320,), generator=g) for _ in range(4)]
+        L.set_mode("fp"); L.WM["collect"] = True
+        with torch.no_grad():
+            for x in cls.win:
+                cls.model(x[None].cuda())
+        L.WM["collect"] = False
+        L.step1(cls.mods, 8)
+        cls.init = {n: (q.Bp.detach().clone(), q.O0.clone()) for n, q in cls.mods.items() if q.Bp is not None}
+
+    def reset(self):
+        for n, (B, O) in self.init.items():
+            self.mods[n].set_corr(B, O)
+
+    def tearDown(self):
+        L.WM.update(mode="w16", corr=True, vw8=False)
+
+    def test_corrections_installed(self):
+        names = {n.split(".")[1] for n in self.init}
+        self.assertEqual(names, set(L.TARGETS))
+        self.assertEqual(len(self.init), 2 * len(L.TARGETS))
+
+    def test_evaluate_consistent(self):
+        self.reset()
+        r = L.evaluate(self.model, self.win[:2], keep=True)
+        self.assertAlmostEqual(r["rejection"], 100 * (1 - r["_alpha"].float().mean().item()), places=1)
+        self.assertAlmostEqual(r["rejection"], sum(r["per_window"]) / 2, places=4)          # equal-length windows
+        self.assertGreater(r["rejection"], 0)
+        r0 = L.evaluate(self.model, self.win[:2], corr=False)
+        self.assertTrue(L.WM["corr"])                                                        # flag restored
+        self.assertNotAlmostEqual(r0["rejection"], r["rejection"], places=4)
+
+    def test_eval_skip(self):
+        self.reset()
+        full = L.evaluate(self.model, self.win[:2], keep=True)
+        L.WM["skip"] = 100
+        try:
+            part = L.evaluate(self.model, self.win[:2], keep=True)
+        finally:
+            L.WM["skip"] = 0
+        self.assertEqual(tuple(part["_alpha"].shape), (2, 220))
+        self.assertTrue(torch.equal(part["_alpha"], full["_alpha"][:, 100:]))
+        self.assertAlmostEqual(part["rejection"], 100 * (1 - full["_alpha"][:, 100:].float().mean().item()), places=1)
+
+    def test_step1_helps_on_calibration(self):
+        self.reset()
+        r0 = L.evaluate(self.model, self.win, corr=False)
+        r1 = L.evaluate(self.model, self.win)
+        self.assertLess(r1["vocab_kl"], r0["vocab_kl"])
+
+    def test_sample_draft(self):
+        self.reset()
+        pre = self.win[0][:300]
+        a = L.sample_draft(self.model, pre, 12, torch.Generator(device="cuda").manual_seed(5))
+        b = L.sample_draft(self.model, pre, 12, torch.Generator(device="cuda").manual_seed(5))
+        self.assertEqual(a.shape[0], 312)
+        self.assertTrue(torch.equal(a[:300].cpu(), pre))
+        self.assertTrue(torch.equal(a, b))
+        self.assertTrue(((a >= 0) & (a < 96)).all())
+        self.assertEqual(tfb.ST["mode"], "draft")
+
+    def grads_of(self, run):
+        """Run step2 for one update with clip off, capturing the gradients it applies."""
+        got = {}
+        real = torch.nn.utils.clip_grad_norm_
+        def spy(params, max_norm):
+            params = list(params)
+            got["g"] = [p.grad.detach().clone() for p in params]
+            return real(params, max_norm)
+        with mock.patch.object(torch.nn.utils, "clip_grad_norm_", spy), open(os.devnull, "w") as log:
+            out = run(log)
+        return got["g"], out
+
+    def manual_grad(self, x, start, kind):
+        params = [p for q in self.mods.values() if q.Bp is not None for p in (q.Bp, q.A)]
+        x = x[None].cuda()
+        with torch.no_grad():
+            L.set_mode("cap"); self.model(x)
+            L.set_mode("verify"); lv = self.model(x).logits[0, start:].float().log_softmax(-1)
+        L.set_mode("draft")
+        ld = self.model(x).logits[0, start:].float().log_softmax(-1)
+        loss = L.divergence(lv, ld, kind).mean()
+        return torch.autograd.grad(loss, params)
+
+    def test_batch_accumulation_is_mean(self):
+        for kind in ("fkl", "rkl", "tv"):
+            self.reset()
+            ref = [(a + b) / 2 for a, b in zip(self.manual_grad(self.win[0], 0, kind), self.manual_grad(self.win[1], 0, kind))]
+            self.reset()
+            g, out = self.grads_of(lambda log: L.step2(self.model, self.mods, self.win, 1, 1e-3, log,
+                                                       o=dict(batch=2, clip=0, loss=kind)))
+            for a, b in zip(g, ref):
+                self.assertTrue(torch.allclose(a, b, atol=1e-5, rtol=1e-3), kind)
+            self.assertEqual(out["train"][0]["n_onpolicy"], 0)
+
+    def test_onpolicy_scores_only_rollout(self):
+        self.reset()
+        o = dict(batch=1, clip=0, onpolicy=1.0, op_prefix=290, op_gen=10, seed=0)
+        g, out = self.grads_of(lambda log: L.step2(self.model, self.mods, self.win, 1, 1e-3, log, o=o))
+        self.assertEqual(out["train"][0]["n_onpolicy"], 1)
+        self.reset()                                    # replay the same rollout (same generator seed as step2 uses)
+        roll = L.sample_draft(self.model, self.win[0][:290], 10, torch.Generator(device="cuda").manual_seed(1234))
+        ref = self.manual_grad(roll, 289, "fkl")
+        for a, b in zip(g, ref):
+            self.assertTrue(torch.allclose(a, b, atol=1e-5, rtol=1e-3))
+        wrong = self.manual_grad(roll, 0, "fkl")        # scoring the whole sequence would give a different gradient
+        self.assertFalse(all(torch.allclose(a, b, atol=1e-5, rtol=1e-3) for a, b in zip(g, wrong)))
+
+    def test_onpolicy_fraction(self):
+        self.reset()
+        o = dict(batch=2, onpolicy=0.5, op_prefix=290, op_gen=2, seed=0)
+        with open(os.devnull, "w") as log:
+            out = L.step2(self.model, self.mods, self.win, 12, 1e-5, log, o=o)
+        n = sum(h["n_onpolicy"] for h in out["train"])
+        self.assertTrue(4 <= n <= 20, n)                # 24 draws at p = 0.5
+
+    def test_distillation_reduces_train_loss(self):
+        for kind in ("fkl", "rkl", "tv"):
+            self.reset()
+            x = [self.win[0]]
+            before = L.divergence(*self.logps(x[0]), kind).mean().item()
+            with open(os.devnull, "w") as log:
+                L.step2(self.model, self.mods, x, 30, 3e-3, log, o=dict(loss=kind, warmup=2))
+            after = L.divergence(*self.logps(x[0]), kind).mean().item()
+            self.assertLess(after, before, kind)
+            for q in self.mods.values():                # still a rotation after training
+                if q.Bp is not None:
+                    B, O = q.R_parts()
+                    self.assertTrue(torch.allclose(O.T @ O, torch.eye(O.shape[0], device="cuda"), atol=1e-4))
+
+    @torch.no_grad()
+    def logps(self, x):
+        x = x[None].cuda()
+        L.set_mode("cap"); self.model(x)
+        L.set_mode("verify"); lv = self.model(x).logits[0].float().log_softmax(-1)
+        L.set_mode("draft"); ld = self.model(x).logits[0].float().log_softmax(-1)
+        return lv, ld
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,48 @@
+{
+ "gpu": "NVIDIA GeForce RTX 4090",
+ "w4_projections_ms": 2.191467590332031,
+ "k32": {
+  "w4_MB": 726.663168,
+  "corr_MB": 33.316864,
+  "bytes_ratio": 0.04584911616161616,
+  "corr_MB_int8B": 16.658432,
+  "flops_ratio": 0.023539225260416668,
+  "measured_ms": 3.13681396484375,
+  "measured_overhead": 0.4313759321297965,
+  "two_kernel_ms": 2.971730041503906,
+  "two_kernel_overhead": 0.3560456265080594
+ },
+ "k64": {
+  "w4_MB": 726.663168,
+  "corr_MB": 67.207168,
+  "bytes_ratio": 0.09248737373737374,
+  "corr_MB_int8B": 33.603584,
+  "flops_ratio": 0.047281901041666664,
+  "measured_ms": 3.1167999267578126,
+  "measured_overhead": 0.4222432220800416,
+  "two_kernel_ms": 2.996019287109375,
+  "two_kernel_overhead": 0.36712917878719153
+ },
+ "k96": {
+  "w4_MB": 726.663168,
+  "corr_MB": 101.670912,
+  "bytes_ratio": 0.13991477272727273,
+  "corr_MB_int8B": 50.835456,
+  "flops_ratio": 0.07122802734375,
+  "measured_ms": 3.2043521118164064,
+  "measured_overhead": 0.4621946160430839,
+  "two_kernel_ms": 3.0815283203125,
+  "two_kernel_overhead": 0.40614825147636124
+ },
+ "k128": {
+  "w4_MB": 726.663168,
+  "corr_MB": 136.708096,
+  "bytes_ratio": 0.18813131313131312,
+  "corr_MB_int8B": 68.354048,
+  "flops_ratio": 0.09537760416666667,
+  "measured_ms": 3.437998046875,
+  "measured_overhead": 0.5688108106376815,
+  "two_kernel_ms": 3.3184103393554687,
+  "two_kernel_overhead": 0.5142411204231834
+ }
+}
