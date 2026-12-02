@@ -62,7 +62,7 @@ pip install -r requirements.txt
 `run_all.sh` runs the unit tests, fetches Marlin's public GPTQ code (pinned commit) for the GPTQ draft, spreads the runs
 over all visible GPUs (`GPUS=0,1` to choose), skips runs whose results already exist (so it resumes after an
 interruption), then draws the figures and writes `results/SUMMARY.md`, which ends with a PASS/DIFF check of the headline
-numbers against the poster (±0.02 pt).
+numbers against the poster (±0.02 pt; ±0.06 pt for the uncorrected GPTQ draft, see Notes).
 
 | Output | What |
 |---|---|
@@ -119,7 +119,10 @@ the figures are drawn from. Our results: KV4-draft acceptance at draft length 6 
 - All draft quantization is simulated (quantize, then dequantize) in PyTorch, so rejection and KL are exact but wall-clock
   times from these scripts are not meaningful; `corr_overhead.py` measures cost with real INT4 kernels.
 - At the original learning rate (1.5 × 10⁻⁴) the end point depends on the GPU (W16KV8: 7.79 on a 4090, 7.65 on an
-  RTX 6000 Ada); at 1.5 × 10⁻⁵ results agree to ~10⁻³ across GPUs.
+  RTX 6000 Ada); at 1.5 × 10⁻⁵ results agree to ~10⁻² or better across GPUs.
+- GPTQ rounding also depends a little on the GPU: the uncorrected GPTQ draft gives 6.344 (W16KV8) on a 4090 and 6.299 on
+  an RTX 6000 Ada, while with Steps 1 and 2 both land at ~6.00 (6.008 / 5.998). The poster check therefore allows ±0.06 pt
+  for the uncorrected GPTQ numbers and ±0.02 pt for everything else.
 - References: Leviathan et al., ICML 2023 (speculative decoding); Tiwari et al., *QuantSpec*, ICML 2025; Frantar et al.,
   GPTQ, and Frantar et al., Marlin (GPTQ code used for the GPTQ draft).
 
