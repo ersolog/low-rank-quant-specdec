@@ -90,8 +90,8 @@ pip install -r requirements.txt
 `run_all.sh` checks that the tokenizer produces the reference token windows, runs the unit tests, fetches Marlin's public GPTQ code (pinned commit) for the GPTQ draft, spreads the runs
 over all visible GPUs (`GPUS=0,1` to choose), skips runs whose results already exist (so it resumes after an
 interruption), then draws the figures and writes `results/SUMMARY.md`, which ends with a PASS/DIFF check of the headline
-numbers against the report (±0.02 pt; ±0.05 pt for runs that start Step 2 from identity or G = I; ±0.06 pt for GPTQ
-drafts, see Notes).
+numbers against the report (±0.02 pt; ±0.05 pt for runs that start Step 2 from identity or G = I; ±0.08 pt for the uncorrected GPTQ
+draft and ±0.06 pt for the corrected GPTQ drafts, see Notes).
 
 | Output | What |
 |---|---|
@@ -157,8 +157,8 @@ the figures are drawn from. Our results: KV4-draft acceptance at draft length 6 
   times from these scripts are not meaningful; `corr_overhead.py` measures cost with real INT4 kernels.
 - At 1.5 × 10⁻⁴ the end point depends on the GPU; at 1.5 × 10⁻⁵ results agree to ~10⁻² across GPUs.
 - GPTQ rounding depends on the GPU: the uncorrected GPTQ W16KV8 draft gives 6.369 on an RTX 3090 (report), 6.344 on an
-  RTX 4090 and 6.299 on an RTX 6000 Ada. With Steps 1 and 2 all land at ~6.00–6.02. The check therefore allows ±0.06 pt
-  for GPTQ rows. Step 2 from identity starts from a random basis and lands ~0.03 pt apart across GPUs (±0.05 pt).
+  RTX 4090 and 6.299 on an RTX 6000 Ada. With Steps 1 and 2 all land at ~6.00–6.02. The check therefore allows ±0.08 pt
+  for the uncorrected GPTQ rows and ±0.06 pt for the corrected ones. Step 2 from identity starts from a random basis and lands ~0.03 pt apart across GPUs (±0.05 pt).
 - The W8KV8 verifier's 8-bit weights are round-to-nearest, group 128, asymmetric (`--w8-quant g128_asym`, the default).
 - The correction-form ablation reuses the 4-bit weights saved by the main W16KV8 runs (`--save-w4` / `--load-w4`), so
   every row shares the same draft, as in the report.

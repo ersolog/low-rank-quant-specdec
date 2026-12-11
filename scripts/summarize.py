@@ -18,9 +18,11 @@ TOL = 0.02
 
 def tol(wq, st):
     """Tolerance (pt). GPTQ's sequential rounding depends on the GPU (6.369 on a 3090, 6.344 on a 4090, 6.299 on an
-    RTX 6000 Ada for the uncorrected W16KV8 draft), so every GPTQ row gets 0.06. Step 2 from identity starts from a
-    random basis and ends ~0.03 apart across GPUs."""
-    return 0.06 if wq == "gptq" else (0.05 if st == "step2" else TOL)
+    RTX 6000 Ada for the uncorrected W16KV8 draft), so the uncorrected GPTQ rows get 0.08 and the other GPTQ rows 0.06.
+    Step 2 from identity starts from a random basis and ends ~0.03 apart across GPUs."""
+    if wq == "gptq":
+        return 0.08 if st == "no_rotation" else 0.06
+    return 0.05 if st == "step2" else TOL
 
 
 # Correction-form ablation (report Table 7, RTN draft, W16KV8, one H100). RTN rows only: the GPTQ draft's rounding
@@ -183,7 +185,7 @@ if CHECK and checks:
         out.append(f"- {'PASS' if good else 'DIFF'} {name}: {got:.3f} (report {want:.3f}, ±{tol})")
     out.append(f"\n**{'All checked numbers match the report' if ok else 'Some numbers differ from the report'}** "
                f"(Table 3 and Table 7; tolerance ±{TOL} pt, ±0.05 pt for runs with Step 2 from identity or a G = I start, "
-               "±0.06 pt for GPTQ drafts, whose rounding varies with the GPU).\n")
+               "±0.08 pt for the uncorrected GPTQ draft and ±0.06 pt for the corrected ones, since GPTQ rounding varies with the GPU).\n")
 
 text = "\n".join(out)
 dst = os.path.join(os.path.dirname(RES.rstrip("/")), "SUMMARY.md")
