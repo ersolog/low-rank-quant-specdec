@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-button reproduction of every low-rank-rotation result on the poster.
+# One-button reproduction of every low-rank-rotation result in the report.
 #
 #   ./run_all.sh            main results (~2 h on one 24-48 GB GPU, ~30 min on four)
 #   ./run_all.sh --quick    smoke test of the whole pipeline with tiny sizes (~15 min, numbers are meaningless)
@@ -7,7 +7,7 @@
 #   GPUS=0,1 ./run_all.sh   choose GPUs (default: all visible). PYTHON=/path/to/python to pick an interpreter.
 #
 # Re-running skips every job whose result file already exists, so an interrupted run resumes.
-# Outputs: results/lowrank/*.json, figures/*.pdf, results/SUMMARY.md (with a check against the poster's numbers).
+# Outputs: results/lowrank/*.json, figures/*.pdf, results/SUMMARY.md (with a check against the report's numbers).
 set -euo pipefail
 cd "$(dirname "$0")"
 MODE=main
@@ -75,7 +75,7 @@ log "phase 1: corrections (Step 1 + Step 2), GPTQ draft, distillation traces"
 Q=$(mktemp); : > "$Q"
 for v in w16 w8; do
   job result_rtn_asym_v${v}_k96_both_lr1.5e-5.json      "$LR --wq rtn_asym --verifier $v --stage both --lr 1.5e-5 --tag _lr1.5e-5 --save-corr --save-alpha"
-  # the poster's GPTQ rows used a symmetric 8-bit verifier (RTN rows: asymmetric, the default); see README "Notes"
+  # the reported GPTQ rows used a symmetric 8-bit verifier (RTN rows: asymmetric, the default); see README "Notes"
   job result_gptq_v${v}_k96_both_lr1.5e-5.json          "$LR --wq gptq --verifier $v $( [ $v = w8 ] && echo --w8-quant g128_sym ) --stage both --lr 1.5e-5 --tag _lr1.5e-5 --save-corr --save-alpha"
   job result_rtn_asym_v${v}_k96_step2only_lr1.5e-5.json "$LR --wq rtn_asym --verifier $v --stage step2only --lr 1.5e-5 --tag _lr1.5e-5"
   job result_rtn_asym_v${v}_k96_both_c32.json           "$LR --wq rtn_asym --verifier $v --stage both --lr 1.5e-4 $CURVE --tag _c32"

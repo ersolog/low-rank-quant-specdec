@@ -20,6 +20,29 @@ untouched, so speculative sampling stays exact.
 2. **Step 2, distillation:** all `B` and `O` are trained jointly on full-vocabulary KL(p‖q) for 100 Adam steps
    (`B` kept orthonormal by QR, `O = O* exp(A − Aᵀ)`).
 
+## Reproduce everything with one command
+
+```bash
+git clone https://github.com/ersolog/low-rank-quant-specdec && cd low-rank-quant-specdec
+pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128 && pip install -r requirements.txt
+./run_all.sh            # ~2 h on one 24 GB GPU; writes results/SUMMARY.md and figures/
+```
+
+`results/SUMMARY.md` ends with a PASS/DIFF check of every headline number against the report. Setup details,
+smaller and larger runs, and how to run single experiments are under [Quick start](#quick-start).
+
+| In the report | Produced by | Output |
+|---|---|---|
+| Rejection table (W16KV8 and W8KV8 verifiers; none, Step 1, Step 2 only, Steps 1+2) | `run_all.sh`, phase 1 | `results/SUMMARY.md`, `results/lowrank/result_*.json` |
+| GPTQ draft with and without corrections | `run_all.sh`, phase 1 + figures | `figures/gptq_baseline.pdf`, `results/SUMMARY.md` |
+| Distillation trace (lr 1.5e-4 vs 1.5e-5) | `run_all.sh`, phase 1 + figures | `figures/distill_trace.pdf`, `figures/distill_endpoints.pdf` |
+| Accepted length per round | `run_all.sh`, phases 2 and 4 | `figures/accept_len.pdf`, `results/lowrank/spec_mc_*.json` |
+| Ablations (seeds, rank, projection subsets, loss, batch) | `run_all.sh --full`, phase 3 | `results/SUMMARY.md` |
+| QuantSpec reproduction (Llama-2-7B-32K, PG-19) | upstream QuantSpec code, see [QuantSpec benchmark](#quantspec-benchmark) | `results/quantspec/logs/`, `figures/` |
+
+The end-to-end decoding demo and the decoder throughput numbers in the report were produced with a separate decoder
+implementation (Ryan Lucas) that is not included in this repository.
+
 ## Results
 
 Held-out first-proposal rejection (%), 32 WikiText-2 test windows × 1,024 tokens, teacher-forced. Lower is better.
@@ -49,28 +72,28 @@ Tested with Python 3.12, PyTorch 2.8 (CUDA 12.8) and transformers 4.57.1 on RTX 
 enough. The model (`Qwen/Qwen3-1.7B`) downloads from Hugging Face on first use.
 
 ```bash
-git clone <this repo> && cd lowrank-rotations
+git clone https://github.com/ersolog/low-rank-quant-specdec && cd low-rank-quant-specdec
 conda create -n lowrank python=3.12 -y && conda activate lowrank
 pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements.txt
 
 ./run_all.sh --quick     # ~15 min smoke test of the whole pipeline with tiny sizes
-./run_all.sh             # all poster results: ~2 h on one GPU, ~30 min on four
+./run_all.sh             # all report results: ~2 h on one GPU, ~30 min on four
 ./run_all.sh --full      # + ablations (seeds, rank, projection subsets, batch / loss / on-policy, team configuration)
 ```
 
 `run_all.sh` runs the unit tests, fetches Marlin's public GPTQ code (pinned commit) for the GPTQ draft, spreads the runs
 over all visible GPUs (`GPUS=0,1` to choose), skips runs whose results already exist (so it resumes after an
 interruption), then draws the figures and writes `results/SUMMARY.md`, which ends with a PASS/DIFF check of the headline
-numbers against the poster (±0.02 pt; ±0.06 pt for the uncorrected GPTQ draft, see Notes).
+numbers against the report (±0.02 pt; ±0.06 pt for the uncorrected GPTQ draft, see Notes).
 
 | Output | What |
 |---|---|
 | `results/lowrank/result_*.json` | every run: rejection, KL, greedy mismatch, per-window values, training and held-out curves |
 | `results/lowrank/corr_*.pt`, `alpha_*.pt` | learned corrections (B, O) and per-position acceptance (git-ignored, large) |
 | `results/lowrank/spec_mc_*.json` | real speculative sampling, tokens per round |
-| `figures/*.pdf` | poster figures: distillation trace, endpoints, GPTQ comparison, accepted length, QuantSpec reproduction |
-| `results/SUMMARY.md` | all tables plus the check against the poster |
+| `figures/*.pdf` | figures: distillation trace, endpoints, GPTQ comparison, accepted length, QuantSpec reproduction |
+| `results/SUMMARY.md` | all tables plus the check against the report |
 
 ## Running pieces by hand
 
@@ -103,11 +126,11 @@ Useful `lowrank_rot.py` options: `--stage {base,step1,both,step2only}`, `--wq {r
 | `tests/test_lowrank.py` | 29 unit tests: quantizers, rotation algebra, Procrustes optimality, losses, schedules, accepted-length formula, batching and on-policy gradients on a tiny model |
 | `data/` | WikiText-2 raw train / test text (CC BY-SA, see `data/README.md`) |
 | `results/quantspec/logs/` | numbers from our QuantSpec benchmark runs (acceptance, tokens/s, draft / verify time) |
-| `results/reference/` | our result files behind the poster |
+| `results/reference/` | our result files behind the reported numbers |
 
 ## QuantSpec benchmark
 
-The QuantSpec panels of the poster (acceptance vs draft length, speedup over autoregressive decoding at 8k and 32k
+The QuantSpec reproduction figures (acceptance vs draft length, speedup over autoregressive decoding at 8k and 32k
 context) come from running the authors' code, [SqueezeAILab/QuantSpec](https://github.com/SqueezeAILab/QuantSpec), with
 Llama-2-7B-32K-Instruct on PG-19 on an RTX 4090 (8k) and an RTX 6000 Ada (32k). That setup needs the upstream repository,
 its Marlin kernels and the model, so it is not part of `run_all.sh`; `results/quantspec/logs/` keeps the measured numbers
@@ -121,10 +144,10 @@ the figures are drawn from. Our results: KV4-draft acceptance at draft length 6 
 - At the original learning rate (1.5 × 10⁻⁴) the end point depends on the GPU (W16KV8: 7.79 on a 4090, 7.65 on an
   RTX 6000 Ada); at 1.5 × 10⁻⁵ results agree to ~10⁻² or better across GPUs.
 - GPTQ rounding also depends a little on the GPU: the uncorrected GPTQ draft gives 6.344 (W16KV8) on a 4090 and 6.299 on
-  an RTX 6000 Ada, while with Steps 1 and 2 both land at ~6.00 (6.008 / 5.998). The poster check therefore allows ±0.06 pt
+  an RTX 6000 Ada, while with Steps 1 and 2 both land at ~6.00 (6.008 / 5.998). The check therefore allows ±0.06 pt
   for the uncorrected GPTQ numbers and ±0.02 pt for everything else.
 - The W8KV8 verifier's 8-bit weights are round-to-nearest, group 128, **asymmetric** in the RTN rows and **symmetric** in the
-  GPTQ row (that is how the poster's runs were made; `run_all.sh` passes `--w8-quant g128_sym` for that run). With an
+  GPTQ row (that is how the reported runs were made; `run_all.sh` passes `--w8-quant g128_sym` for that run). With an
   asymmetric verifier the GPTQ W8KV8 row reads 6.357 → 6.024 instead of 6.378 → 6.009 (RTX 4090); the gain is similar.
 - References: Leviathan et al., ICML 2023 (speculative decoding); Tiwari et al., *QuantSpec*, ICML 2025; Frantar et al.,
   GPTQ, and Frantar et al., Marlin (GPTQ code used for the GPTQ draft).

@@ -1,4 +1,4 @@
-"""Collect every result into results/SUMMARY.md and compare the headline numbers with the ones on our poster.
+"""Collect every result into results/SUMMARY.md and compare the headline numbers with the ones in our report and poster.
 
   python scripts/summarize.py [results/lowrank] [--no-check]
 """
@@ -6,7 +6,7 @@ import glob, json, os, sys
 
 RES = next((a for a in sys.argv[1:] if not a.startswith("--")), os.environ.get("LOWRANK_RESULTS", "results/lowrank"))
 CHECK = "--no-check" not in sys.argv
-# Poster numbers (RTX 4090 / RTX 6000 Ada, torch 2.8). The lr 1.5e-5 runs reproduce to ~1e-3 across GPUs; tolerance 0.02 pt.
+# Reported numbers (RTX 4090 / RTX 6000 Ada, torch 2.8). The lr 1.5e-5 runs reproduce to ~1e-3 across GPUs; tolerance 0.02 pt.
 EXPECTED = {
     ("rtn_asym", "w16", "no_rotation"): 10.443, ("rtn_asym", "w16", "step1"): 6.601, ("rtn_asym", "w16", "steps1+2"): 6.420,
     ("rtn_asym", "w8", "no_rotation"): 10.465, ("rtn_asym", "w8", "step1"): 6.602, ("rtn_asym", "w8", "steps1+2"): 6.398,
@@ -15,7 +15,7 @@ EXPECTED = {
 }
 TOL = 0.02
 # GPTQ itself is GPU-sensitive (Cholesky + sequential rounding): on an RTX 6000 Ada the uncorrected GPTQ draft gives
-# 6.299 (W16KV8) vs 6.344 on the RTX 4090 behind the poster. After the corrections both land at ~6.00, so only the
+# 6.299 (W16KV8) vs 6.344 on the RTX 4090 behind the report. After the corrections both land at ~6.00, so only the
 # uncorrected GPTQ numbers get a wider tolerance.
 TOL_KEY = {("gptq", v, "no_rotation"): 0.06 for v in ("w16", "w8")}
 
@@ -119,15 +119,15 @@ if ex:
                        f"{r['steps1+2']['rejection']:.3f} | {r['steps1+2']['rejection'] - r['step1']['rejection']:+.3f} |")
     out.append("")
 
-# Check against the poster
+# Check against the report
 if CHECK and checks:
-    out.append("## Check against the poster\n")
+    out.append("## Check against the report\n")
     ok = True
     for name, got, want, tol in checks:
         good = abs(got - want) <= tol
         ok &= good
-        out.append(f"- {'PASS' if good else 'DIFF'} {name}: {got:.3f} (poster {want:.3f}, ±{tol})")
-    out.append(f"\n**{'All headline numbers match the poster' if ok else 'Some numbers differ from the poster'}** "
+        out.append(f"- {'PASS' if good else 'DIFF'} {name}: {got:.3f} (report {want:.3f}, ±{tol})")
+    out.append(f"\n**{'All headline numbers match the report' if ok else 'Some numbers differ from the report'}** "
                f"(tolerance ±{TOL} pt; ±0.06 pt for the uncorrected GPTQ draft, whose GPTQ rounding varies with the GPU).\n")
 
 text = "\n".join(out)
