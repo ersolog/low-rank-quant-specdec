@@ -4,3 +4,4 @@ logs/
 results/quick/
 figures/quick/
 third_party/
+!results/quantspec/logs/

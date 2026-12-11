@@ -1,0 +1,33 @@
+acceptance rate: 91.67%, total time :94.98663s, time per iter :9.49866s, decoding step: 65, large model step: 10
+target time :3.54027s, draft time :5.95665s, verify loop : 0.001727128028869629, avg generate len per sentence: 6.5
+Tokens per second :0.684306800365448
+acceptance rate: 94.44%, total time :1.76186s, time per iter :0.19576s, decoding step: 60, large model step: 9
+target time :0.04735s, draft time :0.14778s, verify loop : 0.0006259282430013021, avg generate len per sentence: 6.666666507720947
+Tokens per second :34.054901123046875
+acceptance rate: 100.00%, total time :1.78653s, time per iter :0.19850s, decoding step: 63, large model step: 9
+target time :0.04900s, draft time :0.14888s, verify loop : 0.0006149609883626302, avg generate len per sentence: 7.0
+Tokens per second :35.26390075683594
+acceptance rate: 100.00%, total time :1.81888s, time per iter :0.20210s, decoding step: 63, large model step: 9
+target time :0.05102s, draft time :0.15044s, verify loop : 0.0006234380933973524, avg generate len per sentence: 7.0
+Tokens per second :34.63665008544922
+acceptance rate: 100.00%, total time :3.66204s, time per iter :0.20345s, decoding step: 126, large model step: 18
+target time :0.05180s, draft time :0.15101s, verify loop : 0.0006262991163465711, avg generate len per sentence: 7.0
+Tokens per second :34.40703582763672
+acceptance rate: 100.00%, total time :5.52836s, time per iter :0.20475s, decoding step: 189, large model step: 27
+target time :0.05254s, draft time :0.15158s, verify loop : 0.0006225285706696687, avg generate len per sentence: 7.0
+Tokens per second :34.18732833862305
+acceptance rate: 88.33%, total time :7.61368s, time per iter :0.20578s, decoding step: 252, large model step: 37
+target time :0.05321s, draft time :0.15194s, verify loop : 0.0006228459847939981, avg generate len per sentence: 6.8108110427856445
+Tokens per second :33.09829330444336
+acceptance rate: 90.00%, total time :9.69201s, time per iter :0.20621s, decoding step: 316, large model step: 47
+target time :0.05347s, draft time :0.15211s, verify loop : 0.0006195078504846451, avg generate len per sentence: 6.7234039306640625
+Tokens per second :32.60416030883789
+acceptance rate: 81.82%, total time :11.98280s, time per iter :0.20660s, decoding step: 381, large model step: 58
+target time :0.05371s, draft time :0.15226s, verify loop : 0.0006206898853696626, avg generate len per sentence: 6.568965435028076
+Tokens per second :31.79555892944336
+acceptance rate: 100.00%, total time :13.85467s, time per iter :0.20679s, decoding step: 444, large model step: 67
+target time :0.05380s, draft time :0.15235s, verify loop : 0.0006209238251643394, avg generate len per sentence: 6.626865386962891
+Tokens per second :32.046966552734375
+Acceptance Rate: 94.31%
+Tokens per second :32.046966552734375
+QS_DONE
