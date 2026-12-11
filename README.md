@@ -40,9 +40,6 @@ smaller and larger runs, and how to run single experiments are under [Quick star
 | Ablations (seeds, rank, projection subsets, loss, batch) | `run_all.sh --full`, phase 3 | `results/SUMMARY.md` |
 | QuantSpec reproduction (Llama-2-7B-32K, PG-19) | upstream QuantSpec code, see [QuantSpec benchmark](#quantspec-benchmark) | `results/quantspec/logs/`, `figures/` |
 
-The end-to-end decoding demo and the decoder throughput numbers in the report were produced with a separate decoder
-implementation (Ryan Lucas) that is not included in this repository.
-
 ## Results
 
 Held-out first-proposal rejection (%), 32 WikiText-2 test windows × 1,024 tokens, teacher-forced. Lower is better.
