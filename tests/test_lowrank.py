@@ -145,6 +145,182 @@ class TestCorrection(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------------------------------------------------------
+class TestWqScope(unittest.TestCase):
+    """--wq-scope mlp: attention modules keep full-precision weights in the draft; MLP modules are 4-bit; default unchanged."""
+
+    def tearDown(self):
+        L.WM.update(mode="w16", corr=True, vw8=False)
+
+    def test_draft_fp_module(self):
+        torch.manual_seed(0)
+        lin = torch.nn.Linear(256, 128, bias=False)
+        x = torch.randn(3, 256)
+        q = L.QLinear(lin, "rtn_asym", "0.q_proj", True, draft_fp=True)
+        self.assertTrue(torch.equal(q.w4, lin.weight.data.half()))
+        L.WM.update(mode="w4", corr=False)
+        self.assertTrue(torch.equal(q(x), lin(x)))                       # draft = FP weights, exactly
+        q8 = L.QLinear(lin, "rtn_asym", "0.q_proj", True, w8=True, draft_fp=True)
+        self.assertTrue(torch.equal(q8.w4, lin.weight.data.half()))      # w4 does not depend on the verifier
+        self.assertTrue(torch.equal(q8(x), lin(x)))                      # W8 verifier: the draft still runs FP weights
+        L.WM.update(mode="w16", vw8=True)
+        self.assertTrue(torch.allclose(q8(x), x @ q8.w8.float().T, atol=1e-5))   # while the verifier runs W8
+        q4 = L.QLinear(lin, "rtn_asym", "0.q_proj", True)                # default: 4-bit
+        self.assertTrue(torch.equal(q4.w4, L.quant_w4(lin.weight.data, "rtn_asym").half()))
+
+    def test_wrap_scope(self):
+        from transformers import Qwen3Config, Qwen3ForCausalLM
+        cfg = Qwen3Config(vocab_size=96, hidden_size=128, intermediate_size=256, num_hidden_layers=2, num_attention_heads=4,
+                          num_key_value_heads=2, head_dim=32, max_position_embeddings=1024)
+        torch.manual_seed(0)
+        mods = L.wrap(Qwen3ForCausalLM(cfg), "rtn_asym", scope="mlp")
+        self.assertEqual(len(mods), 14)
+        for n, q in mods.items():
+            attn = n.split(".")[1] in ("q_proj", "k_proj", "v_proj", "o_proj")
+            self.assertEqual(q.draft_fp, attn, n)
+            ref = q.lin.weight.data.half() if attn else L.quant_w4(q.lin.weight.data, "rtn_asym").half()
+            self.assertTrue(torch.equal(q.w4, ref), n)
+            self.assertEqual(q.correct, n.split(".")[1] in L.TARGETS, n)  # rotations still on all five types
+        torch.manual_seed(0)
+        self.assertFalse(any(q.draft_fp for q in L.wrap(Qwen3ForCausalLM(cfg), "rtn_asym").values()))   # default scope all
+
+    def test_step1_identity_on_unquantized_module(self):
+        torch.manual_seed(0)
+        lin = torch.nn.Linear(256, 128, bias=False)
+        q = L.QLinear(lin, "rtn_asym", "0.q_proj", True, draft_fp=True)
+        X = torch.randn(2048, 256, dtype=torch.float64)
+        q.gram, q.n = (X.T @ X).float(), X.shape[0]
+        L.step1({"0.q_proj": q}, 8)
+        self.assertTrue(torch.allclose(q.O0, torch.eye(16), atol=1e-4))   # draft and verifier outputs agree: O* = I
+        self.assertTrue(torch.allclose(q.Bp.T @ q.Bp, torch.eye(16), atol=1e-4))
+        q8 = L.QLinear(lin, "rtn_asym", "0.q_proj", True, w8=True, draft_fp=True)
+        q8.gram, q8.n = (X.T @ X).float(), X.shape[0]
+        L.step1({"0.q_proj": q8}, 8)
+        self.assertGreater((q8.O0 - torch.eye(16)).abs().max().item(), 1e-6)   # W8 verifier: Step 1 fits the FP -> W8 difference
+
+
+# --------------------------------------------------------------------------------------------------------------------------
+class TestCorrParam(unittest.TestCase):
+    """--corr-param: non-orthogonal parameterizations (lowrank_free, dense_mul, dense_add); default orth unchanged."""
+    KINDS = ("orth", "lowrank_free", "dense_mul", "dense_add")
+
+    def setUp(self):
+        torch.manual_seed(0)
+        self.lin = torch.nn.Linear(256, 128, bias=False)
+        self.x = torch.randn(5, 256)
+        L.WM.update(mode="w4", corr=True)
+
+    def tearDown(self):
+        L.WM.update(mode="w16", corr=True, vw8=False)
+
+    def make(self, kind, B, O):
+        q = L.QLinear(self.lin, "rtn_asym", "0.q_proj", True)
+        q.set_corr_param(kind, B, O)
+        return q
+
+    def test_identity_start_is_plain_w4(self):
+        B, I = rand_orth(128, 16).float(), torch.eye(16)
+        for kind in self.KINDS:
+            q = self.make(kind, B, I)
+            self.assertTrue(torch.allclose(q(self.x), self.x @ q.w4.float().T, atol=1e-5), kind)
+        self.assertTrue(torch.equal(self.make("dense_mul", B, I).Rd, torch.eye(128)))
+        self.assertTrue(torch.equal(self.make("dense_add", B, I).D, torch.zeros(128, 256)))
+        self.assertTrue(torch.equal(self.make("lowrank_free", B, I).M, torch.zeros(16, 16)))
+
+    def test_same_start_gives_same_output(self):
+        B, O = rand_orth(128, 16).float(), rand_rot(16, 1).float()
+        ref = self.make("orth", B, O)(self.x)
+        for kind in self.KINDS[1:]:
+            self.assertTrue(torch.allclose(self.make(kind, B, O)(self.x), ref, atol=1e-4), kind)
+
+    def test_param_counts_and_orth_order(self):
+        B, O = rand_orth(128, 16).float(), torch.eye(16)
+        n = {k: sum(p.numel() for p in self.make(k, B, O).corr_params()) for k in self.KINDS}
+        self.assertEqual(n, dict(orth=128 * 16 + 16 * 16, lowrank_free=128 * 16 + 16 * 16, dense_mul=128 * 128, dense_add=128 * 256))
+        q = self.make("orth", B, O)
+        self.assertEqual([id(t) for t in q.corr_params()], [id(q.Bp), id(q.A)])     # canonical Adam parameter order
+        q0 = L.QLinear(self.lin, "rtn_asym", "0.q_proj", True)
+        self.assertEqual((q0.kind, q0.corr_params(), q0.corr_state()), ("orth", [], None))
+
+    def test_lowrank_free_is_not_projected(self):
+        q = self.make("lowrank_free", rand_orth(128, 16).float(), torch.eye(16))
+        with torch.no_grad():
+            q.Bp.mul_(3.0).add_(0.1 * torch.randn_like(q.Bp)); q.M.normal_(0, 0.1)
+        R = torch.eye(128) + q.Bp @ q.M @ q.Bp.T
+        y = q(self.x)
+        self.assertTrue(torch.allclose(y, self.x @ q.w4.float().T @ R, atol=1e-4))
+        self.assertGreater((R.T @ R - torch.eye(128)).abs().max().item(), 1e-2)   # not orthogonal
+        y.sum().backward()
+        self.assertTrue(q.Bp.grad.abs().sum() > 0 and q.M.grad.abs().sum() > 0)
+
+    def test_dense_grads_and_corr_off(self):
+        for kind, attr in (("dense_mul", "Rd"), ("dense_add", "D")):
+            q = self.make(kind, rand_orth(128, 16).float(), torch.eye(16))
+            q(self.x).sum().backward()
+            self.assertGreater(getattr(q, attr).grad.abs().sum().item(), 0, kind)
+            with torch.no_grad():
+                getattr(q, attr).add_(0.01)
+            L.WM["corr"] = False
+            self.assertTrue(torch.allclose(q(self.x), self.x @ q.w4.float().T, atol=1e-5), kind)   # no-correction eval
+            L.WM["corr"] = True
+            self.assertIsNone(q.corr_state())
+
+    def test_step1_lstsq(self):
+        X = torch.randn(4096, 256, dtype=torch.float64) @ torch.diag(torch.linspace(3, 0.1, 256, dtype=torch.float64))
+        Y4 = lambda q: X @ q.w4.double().T
+        Y16 = X @ self.lin.weight.double().T
+        res = {}
+        for kind, fit in (("orth", "procrustes"), ("lowrank_free", "procrustes"), ("lowrank_free", "lstsq"), ("dense_mul", "lstsq"), ("dense_add", "lstsq")):
+            q = L.QLinear(self.lin, "rtn_asym", "0.q_proj", True)
+            q.gram, q.n = (X.T @ X).float(), X.shape[0]
+            L.step1({"0.q_proj": q}, 8, fit, kind)
+            with torch.no_grad():
+                res[kind, fit] = (q(X.float()).double() - Y16).pow(2).sum().item()
+        base = (Y4(q) - Y16).pow(2).sum().item()
+        self.assertAlmostEqual(res["lowrank_free", "procrustes"] / res["orth", "procrustes"], 1.0, places=4)   # same start
+        self.assertLess(res["lowrank_free", "lstsq"], res["orth", "procrustes"])        # unconstrained fit in span(B) is better
+        self.assertLess(res["dense_mul", "lstsq"], res["lowrank_free", "lstsq"])
+        self.assertLess(res["orth", "procrustes"], base)
+        self.assertLess(res["dense_add", "lstsq"] / base, 1e-8)                          # D = W16 - W4: draft output = FP output
+        with self.assertRaises(AssertionError):
+            L.step1({"0.q_proj": q}, 8, "lstsq", "orth")
+
+    def test_step1_gram_identity(self):
+        """--step1-gram: identity reads no activations; with G = I each fit is optimal for the unweighted error ||W4^T R - W16^T||."""
+        X = torch.randn(4096, 256, dtype=torch.float64) @ torch.diag(torch.linspace(3, 0.1, 256, dtype=torch.float64))
+        W16 = self.lin.weight.double()
+        err = {}
+        for kind, fit in (("orth", "procrustes"), ("lowrank_free", "lstsq")):
+            for gram in ("act", "identity", "identity_fit"):
+                q = L.QLinear(self.lin, "rtn_asym", "0.q_proj", True)
+                if gram != "identity":
+                    q.gram, q.n = (X.T @ X).float(), X.shape[0]
+                B, O = L.step1({"0.q_proj": q}, 8, fit, kind, gram)["0.q_proj"]
+                with torch.no_grad():
+                    err[kind, gram] = (q(torch.eye(256)).double() - W16.T).pow(2).sum().item()   # unweighted (X = I) error
+                if gram == "identity":
+                    E = W16 - q.w4.double()
+                    S = torch.linalg.svd(E)[2][:8].T                                         # top right singular vectors
+                    P = B.double() @ B.double().T
+                    self.assertTrue(torch.allclose(P @ (E @ S), E @ S, atol=1e-6))               # E S lies in span(B)
+        self.assertLess(err["lowrank_free", "identity_fit"], err["lowrank_free", "act"])      # same B, unweighted LS is optimal
+        self.assertLessEqual(err["orth", "identity_fit"], err["orth", "act"] + 1e-9)         # same B, unweighted Procrustes is optimal
+
+    def test_load_w4_and_hash(self):
+        import tempfile
+        mods = {f"{i}.{n}": L.QLinear(torch.nn.Linear(256, 128, bias=False), "rtn_asym", f"{i}.{n}", True)
+                for i in (0, 1, 10) for n in ("q_proj", "down_proj")}
+        w4 = {k: torch.randn(128, 256).half() for k in mods}
+        with tempfile.TemporaryDirectory() as d:
+            torch.save(w4, f"{d}/w4.pt")
+            h = L.load_w4(mods, f"{d}/w4.pt")
+        for k in mods:
+            self.assertTrue(torch.equal(mods[k].w4, w4[k]))
+        import hashlib
+        order = ["0.down_proj", "0.q_proj", "1.down_proj", "1.q_proj", "10.down_proj", "10.q_proj"]   # (layer number, name)
+        self.assertEqual(h, hashlib.sha256(b"".join(w4[k].view(torch.int16).numpy().tobytes() for k in order)).hexdigest())
+
+
+# --------------------------------------------------------------------------------------------------------------------------
 class TestStep1(unittest.TestCase):
     def test_procrustes_optimal(self):
         torch.manual_seed(0)
