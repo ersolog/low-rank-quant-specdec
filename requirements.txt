@@ -9,3 +9,4 @@ tokenizers==0.22.2
 huggingface_hub==0.36.2
 numpy==2.5.4
 reportlab>=4.0         # figures
+pillow>=10.1           # demo GIF

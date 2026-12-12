@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # One-button reproduction of every low-rank-rotation result in the report.
 #
-#   ./run_all.sh            main results (~4 h on one 24-48 GB GPU, ~1 h on four)
-#   ./run_all.sh --quick    smoke test of the whole pipeline with tiny sizes (~15 min, numbers are meaningless)
+#   ./run_all.sh            main results (~6.5 GPU-hours on RTX 6000 Ada; 24 GB is enough)
+#   ./run_all.sh --quick    smoke test of the whole pipeline with tiny sizes (~45 min on four GPUs, numbers are meaningless)
 #   ./run_all.sh --full     main results + ablations: seeds, rank k, projection subsets, distillation sweep, correction form
 #                           (several GPU-hours; the dense correction-form rows need an 80 GB GPU and are skipped otherwise)
+#   ./run_all.sh --decoding main results + real decoding: Table 2, Figures 2-3, Tables 6 and 8, throughput gain, demo
+#                           (--full includes it; timings need otherwise idle GPUs)
 #   GPUS=0,1 ./run_all.sh   choose GPUs (default: all visible). PYTHON=/path/to/python to pick an interpreter.
 #
 # Re-running skips every job whose result file already exists, so an interrupted run resumes.
 # Outputs: results/lowrank/*.json, figures/*.pdf, results/SUMMARY.md (with a check against the report's numbers).
 set -euo pipefail
 cd "$(dirname "$0")"
-MODE=main
-for a in "$@"; do case "$a" in --quick) MODE=quick;; --full) MODE=full;; -h|--help) sed -n 2,13p "$0"; exit 0;; *) echo "unknown option $a"; exit 1;; esac; done
+MODE=main; DECODING=0
+for a in "$@"; do case "$a" in --quick) MODE=quick; DECODING=1;; --full) MODE=full; DECODING=1;; --decoding) DECODING=1;; -h|--help) sed -n 2,15p "$0"; exit 0;; *) echo "unknown option $a"; exit 1;; esac; done
 PY=${PYTHON:-python}
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True TOKENIZERS_PARALLELISM=false
 
@@ -30,7 +32,7 @@ log() { echo "[$(date +%H:%M:%S)] $*"; }
 log "checking Python packages"
 $PY - <<'E'
 import importlib.util, sys
-miss = [m for m in ("torch", "transformers", "reportlab") if importlib.util.find_spec(m) is None]
+miss = [m for m in ("torch", "transformers", "reportlab", "PIL") if importlib.util.find_spec(m) is None]
 if miss: sys.exit(f"missing packages: {miss}. Install with: pip install -r requirements.txt")
 import torch
 if not torch.cuda.is_available(): sys.exit("no CUDA GPU visible")
@@ -60,7 +62,7 @@ run_queue() {   # $1 = file with lines "<result file>|<command>"
     while true; do
       local line; line=$(flock "$q.lock" sh -c "head -1 '$q'; sed -i 1d '$q'")
       [ -z "$line" ] && break
-      local res=${line%%|*} cmd=${line#*|} name; name=$(basename "$res" .json)
+      local res=${line%%|*} cmd=${line#*|} name; name=${res#"${OUT%/lowrank}"/}; name=${name#lowrank/}; name=${name%.*}; name=${name//\//_}
       if [ -f "$res" ]; then log "  skip $name (exists)"; continue; fi
       log "  GPU$gpu start $name"
       if CUDA_VISIBLE_DEVICES=$gpu bash -c "$cmd" > "logs/$name.log" 2>&1; then log "  GPU$gpu done  $name"
@@ -81,7 +83,7 @@ for v in w16 w8; do
     for scope in all mlp; do
       T=_lr1.5e-5; SC=""; [ $scope = mlp ] && { T=_mlp_lr1.5e-5; SC="--wq-scope mlp"; }
       X=""; [ $scope = all ] && X="$CURVE"                            # validation curve (Figure 4) on the all-weights runs
-      [ $scope = all ] && [ $v = w16 ] && X="$X --save-w4"           # 4-bit weights reused by the correction-form ablation
+      [ $v = w16 ] && [ $wq$scope != rtn_asymmlp ] && X="$X --save-w4"   # 4-bit weights reused by the ablation and the decoder
       job result_${wq}_v${v}_k96_both${T}.json      "$LR --wq $wq --verifier $v $SC --stage both --lr 1.5e-5 --tag $T --save-corr --save-alpha $X"
       job result_${wq}_v${v}_k96_step2only${T}.json "$LR --wq $wq --verifier $v $SC --stage step2only --lr 1.5e-5 --tag $T"
     done
@@ -137,6 +139,7 @@ if [ "$MODE" = full ]; then
   [ "$MEM" -ge 70 ] || log "  skipping the dense rows (need a GPU with >= 80 GB; this one has ${MEM} GB)"
   run_queue "$Q"
 fi
+if [ $DECODING = 1 ]; then . decoding/run_decoding.sh; fi
 rm -f "$Q" "$Q.lock"
 
 # ---------------------------------------------------------------- 4. analysis, figures, summary

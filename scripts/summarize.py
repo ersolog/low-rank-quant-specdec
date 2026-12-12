@@ -2,7 +2,7 @@
 
   python scripts/summarize.py [results/lowrank] [--no-check]
 """
-import glob, json, os, sys
+import glob, json, os, sys, random
 
 RES = next((a for a in sys.argv[1:] if not a.startswith("--")), os.environ.get("LOWRANK_RESULTS", "results/lowrank"))
 CHECK = "--no-check" not in sys.argv
@@ -43,6 +43,18 @@ def load(name):
 
 def fmt(r, k="rejection", nd=3):
     return "–" if r is None else f"{r[k]:.{nd}f}"
+
+
+def paired(a, b, n=10000):
+    """Mean per-window rejection difference a - b (pp), 95% bootstrap interval over windows, windows where a is lower."""
+    if a is None or b is None or not a.get("per_window") or len(a["per_window"]) != len(b["per_window"]):
+        return None
+    d = [x - y for x, y in zip(a["per_window"], b["per_window"])]
+    scale = a["rejection"] / (sum(a["per_window"]) / len(d))        # per-window values may be fractions or percent
+    scale = 100 if scale > 10 else 1
+    rng = random.Random(0)
+    boot = sorted(sum(rng.choices(d, k=len(d))) / len(d) for _ in range(n))
+    return f"{scale * sum(d) / len(d):+.3f} [{scale * boot[n // 40]:+.3f}, {scale * boot[-n // 40 - 1]:+.3f}], {sum(x < 0 for x in d)}/{len(d)}"
 
 
 out, checks = [], []
@@ -161,6 +173,20 @@ if glob.glob(os.path.join(RES, "result_*_lowrank_free_*.json")):
             if vals["rtn_asym"] and "@" not in run and (param, key, gram) in EXPECTED_CP:
                 checks.append((f"Table 7 RTN {title.split(' ')[0]} {label}", vals["rtn_asym"]["rejection"],
                                EXPECTED_CP[(param, key, gram)], TOL if key == "step1" else 0.05))
+    out.append("")
+
+    out.append("Paired differences over the test windows (pp, 95% bootstrap interval, windows lower / total):\n")
+    out.append("| Comparison | GPTQ | RTN |\n|---|---|---|")
+    FREE = ("lowrank_free", "_lowrank_free_ls")
+    for label, (x, kx), (y, ky) in (
+            ("Step 1: least squares − Procrustes", ((*FREE, "act", "both"), "step1"), (("orth", "", "act", "both"), "step1")),
+            ("From identity: free − rotation", ((*FREE, "act", "step2only"), "step2"), (("orth", "", "act", "step2only"), "step2")),
+            ("Steps 1 and 2: free − rotation", ((*FREE, "act", "both"), "steps1+2"), (("orth", "", "act", "both"), "steps1+2")),
+            ("G = I, Steps 1 and 2 − none", (("orth", "", "identity", "both"), "steps1+2"), (("orth", "", "act", "both"), "no_rotation")),
+            ("G = I in the fit only, Step 1 − none", (("orth", "", "identity_fit", "step1"), "step1"), (("orth", "", "act", "both"), "no_rotation")),
+            ("Dense additive from zero, lr 1.5e-6 − rotation Step 1", (("dense_add", "_dense_add_ls", "act", "step2only@1.5e-6"), "step2"), (("orth", "", "act", "both"), "step1"))):
+        cells = [paired((cp_result(wq, *x) or {}).get(kx), (cp_result(wq, *y) or {}).get(ky)) or "–" for wq in ("gptq", "rtn_asym")]
+        out.append(f"| {label} | {cells[0]} | {cells[1]} |")
     out.append("")
 
 # 6. Extras (run_all.sh --full)

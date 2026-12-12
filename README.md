@@ -25,7 +25,9 @@ untouched, so speculative sampling stays exact.
 ```bash
 git clone https://github.com/ersolog/low-rank-quant-specdec && cd low-rank-quant-specdec
 pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128 && pip install -r requirements.txt
-./run_all.sh            # ~4 h on one 24 GB GPU (~1 h on four); writes results/SUMMARY.md and figures/
+./run_all.sh            # ~6.5 GPU-hours, 24 GB GPU; writes results/SUMMARY.md and figures/
+./run_all.sh --decoding # the above + every real-decoding number; writes results/DECODING.md
+./run_all.sh --full     # the above + all ablations
 ```
 
 `results/SUMMARY.md` ends with a PASS/DIFF check of every number against the report's Table 3 (and Table 7 after
@@ -36,7 +38,46 @@ pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128 && p
 | Table 3: teacher-forced rejection and KL (GPTQ and RTN drafts, all weights and MLP only, W16KV8 and W8KV8; none, Step 1, Step 2 from identity, Steps 1 and 2) | `run_all.sh`, phase 1 | `results/SUMMARY.md` §1, `results/lowrank/result_*.json` |
 | Figure 4: validation rejection during Step 2, lr 1.5e-5 vs 1.5e-4 | `run_all.sh`, phase 1 + figures | `figures/valcurves.pdf`, `results/SUMMARY.md` §2 |
 | Tables 4 and 7: correction form (rotation, free low rank, dense multiplicative, dense additive) and the G = I control | `run_all.sh --full`, phase 3b (the dense rows need an 80 GB GPU) | `results/SUMMARY.md` §5 |
+| Table 2: rejection in the reference decoder's harness (clip-searched RTN draft) | `run_all.sh --decoding` | `results/DECODING.md` |
+| Figure 2 and Table 6: acceptance and accepted length in real decoding | `run_all.sh --decoding` | `figures/decoding_acceptance.pdf`, `results/DECODING.md` |
+| Figure 3: tokens/s vs draft length | `run_all.sh --decoding` | `figures/decoding_tps.pdf`, `results/DECODING.md` |
+| Table 8: time per speculative round | `run_all.sh --decoding` | `results/DECODING.md` |
+| Throughput gain, rotated vs unrotated (16 / 48 / 96 pairs and best-two-seed selections) | `run_all.sh --decoding` | `results/DECODING.md` |
+| Demo GIF (replays the recorded run, no GPU needed) | `python decoding/throughput/render_demo.py --out specdec-demo.gif` | `figures/specdec-demo.gif` |
 | Contribution of each step (Section 7.1) | from Table 3 | `results/SUMMARY.md` §1 |
+
+### What `run_all.sh` does not regenerate
+
+Checked against the 11 December draft of the report:
+
+| In the report | Why |
+|---|---|
+| Dense rows of Tables 4 and 7 | need an 80 GB GPU; `--full` skips them on smaller ones |
+| Llama-3.1-8B-Instruct results (Table 6 reference in Section 7.1) | code and results are not in this repository |
+| QuantSpec native-engine reproduction and headroom bounds (21.4%, 9.7%) | run in the QuantSpec authors' engine, not in this repository |
+| +35% on one demo passage at lr 1.5 × 10⁻⁵ | recording not in this repository; the +28% recording is |
+| +22.61% throughput in the abstract | a selection of the two best seeds per passage; the sweep reports this kind of selection and the all-seed average side by side |
+
+## Compute and expected variation
+
+Your numbers will differ slightly from the report's if your GPU differs. The report's runs used an RTX 3090 (Tables 3, 6 and 8,
+Figures 2 to 4), an H100 (Tables 4 and 7) and an L40S (throughput gain and demo).
+
+| Command | GPU memory | Time |
+|---|---|---|
+| `./run_all.sh` | 24 GB | about 6.5 GPU-hours on RTX 6000 Ada (measured: 2 h 11 min on three) |
+| `./run_all.sh --decoding`, `--full` | 24 GB or more; 80 GB for the dense rows of Tables 4 and 7 | much longer; plan for a day or more on one GPU. Interrupted runs resume |
+
+| Result | What to expect on other hardware |
+|---|---|
+| Rejection and KL, RTN draft | within ±0.02 pt (±0.05 pt for Step 2 from identity) |
+| Rejection and KL, GPTQ draft | within ±0.08 pt uncorrected and ±0.06 pt corrected, because GPTQ's rounding depends on the GPU |
+| Step 2 at lr 1.5 × 10⁻⁴ | same overshoot, different end point |
+| Accepted length (Figure 2, Table 6) | sampled, so values move; compare with the 95% intervals |
+| Tokens/s, round times (Figure 3, Table 8) | set by the GPU; compare methods within one run, not absolute values |
+| Throughput gain from the rotations | varies with GPU, passage and seed. With two fixed seeds on 8 passages at lr 1.5 × 10⁻⁴ we measured +7.2% on an RTX 6000 Ada (−2.7% to +21.5% per passage) |
+
+`run_all.sh` applies the rejection tolerances automatically and prints PASS or DIFF. Timings need an otherwise idle GPU.
 
 ## Results
 
@@ -82,8 +123,8 @@ conda create -n lowrank python=3.12 -y && conda activate lowrank
 pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements.txt
 
-./run_all.sh --quick     # ~15 min smoke test of the whole pipeline with tiny sizes
-./run_all.sh             # Table 3 and Figure 4: ~4 h on one GPU, ~1 h on four
+./run_all.sh --quick     # smoke test of the whole pipeline with tiny sizes (~45 min on four GPUs)
+./run_all.sh             # Table 3 and Figure 4: ~6.5 GPU-hours
 ./run_all.sh --full      # + Table 7 and further ablations (seeds, rank, projection subsets, batch / loss / on-policy)
 ```
 
@@ -125,6 +166,27 @@ Useful `lowrank_rot.py` options: `--stage {base,step1,both,step2only}`, `--wq {r
 `--loss {fkl,rkl,tv}`, `--onpolicy f` (fraction of distillation windows replaced by the draft's own samples), `--seed`
 (data order), `--w8-quant`, `--eval-skip`. Run `python scripts/lowrank_rot.py -h` for all of them.
 
+## Real decoding
+
+`decoding/` holds the team's PyTorch reference speculative decoder and the experiments run in it. `run_all.sh --decoding`
+runs them after the main table, because most of them decode with the corrections and 4-bit weights trained there.
+
+- The decoder stores 4-bit weights dequantized to FP16 and has no INT4 kernels. Its tokens/s compare methods with each
+  other; they are not serving speeds.
+- Timings depend on the GPU and need it to be otherwise idle. `results/DECODING.md` lists them next to the report's values
+  (RTX 3090 and L40S) without a PASS/DIFF check. Rejection values are checked.
+- **Throughput gain.** `measure.py` pools 8 passages × n seeds. `DECODING.md` gives the average over all seeds, and separately
+  the gain after keeping the two best seeds of each passage. The second number is selected after measuring, so it
+  overstates the average effect.
+- **Table 2 settings.** The W16KV8 rows use 96 coordinates on five projection types and 100 Step 2 updates. The W8KV8 rows
+  use 32 coordinates on all seven types and 180 updates. Both use lr 1.5 × 10⁻⁴ and a clip-searched RTN draft, so they
+  are not comparable with Table 3 row by row.
+
+```bash
+# throughput with and without rotations only (fits the corrections first; 16 pairs)
+python decoding/throughput/measure.py --specdec decoding/specdec --seeds 2 --learning-rate 1.5e-5
+```
+
 ## Repository layout
 
 | Path | What |
@@ -138,6 +200,10 @@ Useful `lowrank_rot.py` options: `--stage {base,step1,both,step2only}`, `--wq {r
 | `scripts/check_windows.py` | checks the tokenized data windows against reference hashes |
 | `scripts/plot_*.py`, `scripts/summarize.py` | figures and `results/SUMMARY.md` |
 | `tests/test_lowrank.py` | 40 unit tests: quantizers, rotation algebra, Procrustes optimality, correction forms, least-squares fits, the G = I control, losses, schedules, accepted-length formula, batching and on-policy gradients on a tiny model |
+| `decoding/specdec/` | reference decoder (`paper/runtime.py`), its rotation fitting (`paper/run.py`, `distill/`), the W8KV8 runs of Table 2 (`ablation/`), accepted length (`distill/acc_runtime.py`), tokens/s vs draft length (`distill/tps.py`) |
+| `decoding/throughput/` | rotated vs unrotated throughput (`measure.py`), event timing (`timed_runtime.py`), demo (`render_demo.py`) |
+| `decoding/latency/` | time per speculative round by component |
+| `decoding/{prepare,plot,summarize}.py`, `run_decoding.sh` | prompts, figures, `results/DECODING.md`, job list |
 | `data/` | WikiText-2 raw train / validation / test text (CC BY-SA, see `data/README.md`) |
 | `results/quantspec/logs/` | numbers from our QuantSpec benchmark runs (acceptance, tokens/s, draft / verify time) |
 | `results/reference/` | our result files behind the reported numbers |
@@ -169,8 +235,10 @@ the figures are drawn from. Our results: KV4-draft acceptance at draft length 6 
 
 `lowrank_rot.py` and the teacher-forced harness are Emily Sologuren's implementation of the team's method. Kevin Wen added the MLP-only scope, saved
 4-bit weights, validation curves, the correction-form ablation and the G = I control (December runs), and the data
-window check. Ryan Lucas's implementation and reference decoder, and Petros Prastakos's throughput measurements and
-demo, are separate and not included.
+window check, as well as the decoding experiments on accepted length, tokens/s vs draft length and round timing. Ryan
+Lucas wrote the reference decoder and its rotation fitting (`decoding/specdec`). Petros Prastakos wrote the throughput
+measurement and the demo (`decoding/throughput`). Their code is included with small changes: paths, shared data files, and
+options for the learning rate and number of seeds.
 
 ## License
 
