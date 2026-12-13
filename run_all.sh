@@ -32,7 +32,7 @@ log() { echo "[$(date +%H:%M:%S)] $*"; }
 log "checking Python packages"
 $PY - <<'E'
 import importlib.util, sys
-miss = [m for m in ("torch", "transformers", "reportlab", "PIL") if importlib.util.find_spec(m) is None]
+miss = [m for m in ("torch", "transformers", "accelerate", "reportlab", "PIL") if importlib.util.find_spec(m) is None]
 if miss: sys.exit(f"missing packages: {miss}. Install with: pip install -r requirements.txt")
 import torch
 if not torch.cuda.is_available(): sys.exit("no CUDA GPU visible")

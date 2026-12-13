@@ -66,7 +66,7 @@ Figures 2 to 4), an H100 (Tables 4 and 7) and an L40S (throughput gain and demo)
 | Command | GPU memory | Time |
 |---|---|---|
 | `./run_all.sh` | 24 GB | about 6.5 GPU-hours on RTX 6000 Ada (measured: 2 h 11 min on three) |
-| `./run_all.sh --decoding`, `--full` | 24 GB or more; 80 GB for the dense rows of Tables 4 and 7 | much longer; plan for a day or more on one GPU. Interrupted runs resume |
+| `./run_all.sh --full` | 24 GB or more; 80 GB for the dense rows of Tables 4 and 7 (skipped otherwise) | measured: 9.5 h on four RTX 6000 Ada, about 5.5 h of it decoding. Interrupted runs resume |
 
 | Result | What to expect on other hardware |
 |---|---|
@@ -75,7 +75,7 @@ Figures 2 to 4), an H100 (Tables 4 and 7) and an L40S (throughput gain and demo)
 | Step 2 at lr 1.5 × 10⁻⁴ | same overshoot, different end point |
 | Accepted length (Figure 2, Table 6) | sampled, so values move; compare with the 95% intervals |
 | Tokens/s, round times (Figure 3, Table 8) | set by the GPU; compare methods within one run, not absolute values |
-| Throughput gain from the rotations | varies with GPU, passage and seed. With two fixed seeds on 8 passages at lr 1.5 × 10⁻⁴ we measured +7.2% on an RTX 6000 Ada (−2.7% to +21.5% per passage) |
+| Throughput gain from the rotations | varies with GPU, passage and seed. On an RTX 6000 Ada, averaged over all seeds (8 passages × 6): +10.2% at lr 1.5 × 10⁻⁵ and +8.5% at lr 1.5 × 10⁻⁴. Keeping the best two of six seeds per passage gives +26.6% and +25.5% |
 
 `run_all.sh` applies the rejection tolerances automatically and prints PASS or DIFF. Timings need an otherwise idle GPU.
 
