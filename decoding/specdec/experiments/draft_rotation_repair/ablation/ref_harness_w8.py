@@ -1,4 +1,4 @@
-"""Reference-harness rejection, W8KV8 rows (Table 2 in report versions before 13 December), with ablate.py's own functions.
+"""Reference-harness rejection, W8KV8 rows (earlier result, not in the current report), with ablate.py's own functions.
 
   No rotation   baseline
   Step 1 only   cal16        Procrustes fit
@@ -7,7 +7,7 @@
 
 Settings of these four rows: 32 coordinates (two blocks of 16), all seven projection types, 180 KL steps at
 lr 1.5e-4 -- unlike the W16KV8 rows (96 coordinates, five types, 100 steps).
-  python table2_w8.py --out <dir> [--quick]
+  python ref_harness_w8.py --out <dir> [--quick]
 """
 import argparse
 import csv

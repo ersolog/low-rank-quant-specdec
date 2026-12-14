@@ -30,22 +30,21 @@ pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128 && p
 ./run_all.sh --full     # the above + all ablations
 ```
 
-`results/SUMMARY.md` ends with a PASS/DIFF check of every number against the report's Tables 2 and 3 (and Table 7 after
+`results/SUMMARY.md` ends with a PASS/DIFF check of the rejection rates against the report (and the correction-form ablation after
 `--full`). Setup details, smaller and larger runs, and how to run single experiments are under [Quick start](#quick-start).
 
 | In the report | Produced by | Output |
 |---|---|---|
-| Table 2: teacher-forced rejection and KL, RTN draft (a separate training run of Table 3's RTN block) | `run_all.sh`, phase 1 | `results/SUMMARY.md` §1, RTN rows |
-| Table 3: teacher-forced rejection and KL (GPTQ and RTN drafts, all weights and MLP only, W16KV8 and W8KV8; none, Step 1, Step 2 from identity, Steps 1 and 2) | `run_all.sh`, phase 1 | `results/SUMMARY.md` §1, `results/lowrank/result_*.json` |
-| Figure 4: validation rejection during Step 2, lr 1.5e-5 vs 1.5e-4 | `run_all.sh`, phase 1 + figures | `figures/valcurves.pdf`, `results/SUMMARY.md` §2 |
-| Tables 4 and 7: correction form (rotation, free low rank, dense multiplicative, dense additive) and the G = I control | `run_all.sh --full`, phase 3b (the dense rows need an 80 GB GPU) | `results/SUMMARY.md` §5 |
-| Earlier result, Table 2 in report versions before 13 December: rejection in the reference decoder's harness (clip-searched RTN draft) | `run_all.sh --decoding` | `results/DECODING.md` |
-| Figure 2 and Table 6: acceptance and accepted length in real decoding | `run_all.sh --decoding` | `figures/decoding_acceptance.pdf`, `results/DECODING.md` |
-| Figure 3: tokens/s vs draft length | `run_all.sh --decoding` | `figures/decoding_tps.pdf`, `results/DECODING.md` |
-| Table 8: time per speculative round | `run_all.sh --decoding` | `results/DECODING.md` |
+| Main results: teacher-forced rejection and KL (GPTQ and RTN drafts, all weights and MLP only, W16KV8 and W8KV8; none, Step 1, Step 2 from identity, Steps 1 and 2) | `run_all.sh`, phase 1 | `results/SUMMARY.md` §1, `results/lowrank/result_*.json` |
+| Learning rate: validation rejection during Step 2, lr 1.5e-5 vs 1.5e-4 | `run_all.sh`, phase 1 + figures | `figures/valcurves.pdf`, `results/SUMMARY.md` §2 |
+| Correction-form ablation (rotation, free low rank, dense multiplicative, dense additive) and the G = I control | `run_all.sh --full`, phase 3b (the dense rows need an 80 GB GPU) | `results/SUMMARY.md` §5 |
+| Earlier result, not in the current report: rejection in the reference decoder's harness (clip-searched RTN draft) | `run_all.sh --decoding` | `results/DECODING.md` |
+| Acceptance and accepted length in real decoding | `run_all.sh --decoding` | `figures/decoding_acceptance.pdf`, `results/DECODING.md` |
+| Tokens/s vs draft length | `run_all.sh --decoding` | `figures/decoding_tps.pdf`, `results/DECODING.md` |
+| Time per speculative round | `run_all.sh --decoding` | `results/DECODING.md` |
 | Throughput gain, rotated vs unrotated (16 / 48 / 96 pairs and best-two-seed selections) | `run_all.sh --decoding` | `results/DECODING.md` |
 | Demo GIF (replays the recorded run, no GPU needed) | `python decoding/throughput/render_demo.py --out specdec-demo.gif` | `figures/specdec-demo.gif` |
-| Contribution of each step (Section 4) | from Table 2 | `results/SUMMARY.md` §1 |
+| Contribution of each step | from the main results | `results/SUMMARY.md` §1 |
 
 ### What `run_all.sh` does not regenerate
 
@@ -53,26 +52,26 @@ Checked against the 13 December version of the report:
 
 | In the report | Why |
 |---|---|
-| Dense rows of Tables 4 and 7 | need an 80 GB GPU; `--full` skips them on smaller ones |
+| Dense rows of the correction-form ablation | need an 80 GB GPU; `--full` skips them on smaller ones |
 | +22.61% throughput | a selection of the two best seeds per passage; the sweep reports this kind of selection and the all-seed average side by side |
 
 ## Compute and expected variation
 
-Your numbers will differ slightly from the report's if your GPU differs. The report's runs used an RTX 3090 (Tables 3, 6 and 8,
-Figures 2 to 4), an H100 (Tables 4 and 7) and an L40S (throughput gain and demo).
+Your numbers will differ slightly from the report's if your GPU differs. The report's runs used an RTX 3090 (main results,
+learning-rate curves, acceptance, tokens/s vs draft length, round times), an H100 (correction-form ablation) and an L40S (throughput gain and demo).
 
 | Command | GPU memory | Time |
 |---|---|---|
 | `./run_all.sh` | 24 GB | about 6.5 GPU-hours on RTX 6000 Ada (measured: 2 h 11 min on three) |
-| `./run_all.sh --full` | 24 GB or more; 80 GB for the dense rows of Tables 4 and 7 (skipped otherwise) | measured: 9.5 h on four RTX 6000 Ada, about 5.5 h of it decoding. Interrupted runs resume |
+| `./run_all.sh --full` | 24 GB or more; 80 GB for the dense rows of the correction-form ablation (skipped otherwise) | measured: 9.5 h on four RTX 6000 Ada, about 5.5 h of it decoding. Interrupted runs resume |
 
 | Result | What to expect on other hardware |
 |---|---|
 | Rejection and KL, RTN draft | within ±0.02 pt (±0.05 pt for Step 2 from identity) |
 | Rejection and KL, GPTQ draft | within ±0.08 pt uncorrected and ±0.06 pt corrected, because GPTQ's rounding depends on the GPU |
 | Step 2 at lr 1.5 × 10⁻⁴ | same overshoot, different end point |
-| Accepted length (Figure 2, Table 6) | sampled, so values move; compare with the 95% intervals |
-| Tokens/s, round times (Figure 3, Table 8) | set by the GPU; compare methods within one run, not absolute values |
+| Accepted length | sampled, so values move; compare with the 95% intervals |
+| Tokens/s, round times | set by the GPU; compare methods within one run, not absolute values |
 | Throughput gain from the rotations | varies with GPU, passage and seed. On an RTX 6000 Ada, averaged over all seeds (8 passages × 6): +10.2% at lr 1.5 × 10⁻⁵ and +8.5% at lr 1.5 × 10⁻⁴. Keeping the best two of six seeds per passage gives +26.6% and +25.5% |
 
 `run_all.sh` applies the rejection tolerances automatically and prints PASS or DIFF. Timings need an otherwise idle GPU.
@@ -80,11 +79,7 @@ Figures 2 to 4), an H100 (Tables 4 and 7) and an L40S (throughput gain and demo)
 ## Results
 
 Held-out first-proposal rejection (%), 32 WikiText-2 test windows × 1,024 tokens, teacher-forced, W4KV4 draft
-(report Table 3, one RTX 3090). Lower is better. `run_all.sh` checks every rejection value of Tables 2 and 3 against its
-own runs (tolerances under [Notes](#notes)).
-
-The report's Table 2 is a separate training run of the RTN, all-weights block, so its Step 2 rows differ slightly: Steps 1
-and 2 give 6.420 (W16KV8) and 6.398 (W8KV8), and Step 2 from identity gives 9.221 and 9.229.
+(the report's main results, one RTX 3090). Lower is better. `run_all.sh` checks every rejection value against its own runs (tolerances under [Notes](#notes)).
 
 | Draft | Correction | W16KV8 verifier | W8KV8 verifier |
 |---|---|---|---|
@@ -102,9 +97,8 @@ and 2 give 6.420 (W16KV8) and 6.398 (W8KV8), and Step 2 from identity gives 9.22
 | | **Steps 1 and 2** | **5.924** | **5.858** |
 
 - **Learning rate.** Step 2 uses Adam at **1.5 × 10⁻⁵**. At 1.5 × 10⁻⁴, the rate of an earlier version, validation
-  rejection first overshoots (GPTQ, W16KV8: 6.133 → 7.381 at update 20) and the run ends worse than Step 1 alone
-  (Figure 4).
-- **Correction form (Table 7).** A free low-rank map `I + B M Bᵀ` with the same basis matches the rotation on GPTQ
+  rejection first overshoots (GPTQ, W16KV8: 6.133 → 7.381 at update 20) and the run ends worse than Step 1 alone.
+- **Correction form.** A free low-rank map `I + B M Bᵀ` with the same basis matches the rotation on GPTQ
   (6.003 vs 6.015) and does better on RTN (6.239 vs 6.418). Dense maps fit far better at Step 1 but store 1.3–2.5 B extra
   parameters, more than the model itself, so they are reference points, not usable drafts.
 - **Cost.** With fast Marlin INT4 kernels, unfused corrections add 41–46% to the draft's projection time, so a real
@@ -125,8 +119,8 @@ pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements.txt
 
 ./run_all.sh --quick     # smoke test of the whole pipeline with tiny sizes (~45 min on four GPUs)
-./run_all.sh             # Tables 2 and 3, Figure 4: ~6.5 GPU-hours
-./run_all.sh --full      # + Table 7 and further ablations (seeds, rank, projection subsets, batch / loss / on-policy)
+./run_all.sh             # main results and learning-rate curves: ~6.5 GPU-hours
+./run_all.sh --full      # + correction-form and further ablations (seeds, rank, projection subsets, batch / loss / on-policy)
 ```
 
 `run_all.sh` checks that the tokenizer produces the reference token windows, runs the unit tests, fetches Marlin's public GPTQ code (pinned commit) for the GPTQ draft, spreads the runs
@@ -140,7 +134,7 @@ draft and ±0.06 pt for the corrected GPTQ drafts, see Notes).
 | `results/lowrank/result_*.json` | every run: rejection, KL, greedy mismatch, per-window values, training and held-out curves |
 | `results/lowrank/corr_*.pt`, `alpha_*.pt`, `w4_*.pt` | learned corrections (B, O), per-position acceptance, saved 4-bit draft weights (git-ignored, large) |
 | `results/lowrank/spec_mc_*.json` | real speculative sampling, tokens per round |
-| `figures/valcurves.pdf` | report Figure 4 |
+| `figures/valcurves.pdf` | validation rejection during Step 2 at two learning rates |
 | `figures/*.pdf` (other) | poster figures: Step 2 end points, GPTQ comparison, accepted length, QuantSpec reproduction |
 | `results/SUMMARY.md` | all tables plus the check against the report |
 
@@ -151,7 +145,7 @@ draft and ±0.06 pt for the corrected GPTQ drafts, see Notes).
 python scripts/lowrank_rot.py --wq rtn_asym --verifier w16 --stage both --lr 1.5e-5 --tag _lr1.5e-5 --save-corr --save-alpha
 # QuantSpec's scope (4-bit MLP weights only), GPTQ draft, W8KV8 verifier
 python scripts/lowrank_rot.py --wq gptq --wq-scope mlp --verifier w8 --stage both --lr 1.5e-5 --tag _mlp_lr1.5e-5
-# validation curve every 10 Step 2 updates at the earlier learning rate (Figure 4)
+# validation curve every 10 Step 2 updates at the earlier learning rate
 python scripts/lowrank_rot.py --verifier w16 --stage both --lr 1.5e-4 --eval-every 10 --eval-curve-n 32 --curve-data validation --tag _lr1.5e-4
 # correction-form ablation: free low-rank map, least-squares Step 1, on saved 4-bit weights (--save-w4 from an earlier run)
 python scripts/lowrank_rot.py --stage both --lr 1.5e-5 --corr-param lowrank_free --step1-fit lstsq --load-w4 results/lowrank/w4_rtn_asym_vw16_k96_both_lr1.5e-5.pt --tag _lr1.5e-5
@@ -179,10 +173,10 @@ runs them after the main table, because most of them decode with the corrections
 - **Throughput gain.** `measure.py` pools 8 passages × n seeds. `DECODING.md` gives the average over all seeds, and separately
   the gain after keeping the two best seeds of each passage. The second number is selected after measuring, so it
   overstates the average effect.
-- **Earlier rejection results.** Report versions before 13 December used this decoder's own rejection results as Table 2
+- **Earlier rejection results.** Earlier report versions used this decoder's own rejection results
   (9.658 → 6.627 with W16KV8, 9.527 → 6.450 with W8KV8). They are still reproduced here. The W16KV8 rows use 96 coordinates on five projection types and 100 Step 2 updates. The W8KV8 rows
   use 32 coordinates on all seven types and 180 updates. Both use lr 1.5 × 10⁻⁴ and a clip-searched RTN draft, so they
-  are not comparable with Tables 2 and 3 row by row.
+  are not comparable with the main results row by row.
 
 ```bash
 # throughput with and without rotations only (fits the corrections first; 16 pairs)

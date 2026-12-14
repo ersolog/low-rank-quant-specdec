@@ -1,5 +1,5 @@
 """Poster panel (plot_quantspec_reference.py style): does the method still help on QuantSpec's real draft weights?
-Groups: RTN-asym W4 and GPTQ W4 (QuantSpec's Marlin recipe), both ours. (The team draft's Table 2 group was dropped 2026-12-02.)
+Groups: RTN-asym W4 and GPTQ W4 (QuantSpec's Marlin recipe), both ours. (The team draft's group was dropped 2026-12-02.)
 Bars: no correction / Step 1 / Steps 1+2 (ours: distillation lr 1.5e-5). 32 held-out WikiText windows x 1024 tokens.
   python scripts/plot_poster_gptq.py   ->  figures/gptq_baseline.pdf
 """

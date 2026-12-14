@@ -1,4 +1,4 @@
-"""Report Figure 4: validation rejection (%) every 10 Step 2 updates, lr 1.5e-5 vs 1.5e-4, W16KV8 and W8KV8 verifiers,
+"""Validation rejection (%) every 10 Step 2 updates, lr 1.5e-5 vs 1.5e-4, W16KV8 and W8KV8 verifiers,
 GPTQ and RTN 4-bit drafts (32 WikiText-2 validation windows; update 0 = Step 1).
   python scripts/plot_valcurves.py   ->  figures/valcurves.pdf
 Reads result_{gptq,rtn_asym}_v{w16,w8}_k96_both_lr{1.5e-5,1.5e-4}.json (run_all.sh phase 1, --curve-data validation).

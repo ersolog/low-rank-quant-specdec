@@ -1,4 +1,4 @@
-"""Independent reproduction of the teammate's closed-form KV-transform table (SpecDec draft, older version, Table 1):
+"""Independent reproduction of the teammate's closed-form KV-transform table (SpecDec draft, older version):
 Qwen3-1.7B, WikiText-2, 16 calibration windows x 1024 (train), 24 held-out windows x 2048 (test), b-bit draft vs
 8-bit verifier, teacher-forced draft-token rejection = 100 * mean TV(p_verify, q_draft).
 

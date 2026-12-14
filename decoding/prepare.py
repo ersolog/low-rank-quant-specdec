@@ -7,7 +7,7 @@
 Prompt rule: the first 32,768 test tokens are split into blocks of 1,024 / 4,096 / 16,384 / 32,768 tokens, and
 prompt j is the last 929 / 4,001 / 16,289 / 32,673 tokens of block j (32 / 8 / 2 / 1 prompts). Seed: 6223 + j.
 The 929-token rule and seeds are documented in acc_runtime.py; the longer ones follow the same rule and give the
-report's prompt counts (Table 8).
+report's prompt counts (round timing).
   python decoding/prepare.py <work>
 """
 import hashlib

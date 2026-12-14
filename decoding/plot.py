@@ -1,4 +1,4 @@
-"""Report Figures 2 and 3 from the decoding results.
+"""The report's acceptance and tokens/s figures from the decoding results.
   python decoding/plot.py <results/decoding> <figures>   ->  decoding_acceptance.pdf, decoding_tps.pdf
 """
 import json

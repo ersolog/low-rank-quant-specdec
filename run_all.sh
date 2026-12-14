@@ -5,7 +5,7 @@
 #   ./run_all.sh --quick    smoke test of the whole pipeline with tiny sizes (~45 min on four GPUs, numbers are meaningless)
 #   ./run_all.sh --full     main results + ablations: seeds, rank k, projection subsets, distillation sweep, correction form
 #                           (several GPU-hours; the dense correction-form rows need an 80 GB GPU and are skipped otherwise)
-#   ./run_all.sh --decoding main results + real decoding: reference-harness rejection, Figures 2-3, Tables 6 and 8, throughput gain, demo
+#   ./run_all.sh --decoding main results + real decoding: reference-harness rejection, acceptance, tokens/s, round times, throughput gain, demo
 #                           (--full includes it; timings need otherwise idle GPUs)
 #   GPUS=0,1 ./run_all.sh   choose GPUs (default: all visible). PYTHON=/path/to/python to pick an interpreter.
 #
@@ -82,12 +82,12 @@ for v in w16 w8; do
   for wq in gptq rtn_asym; do
     for scope in all mlp; do
       T=_lr1.5e-5; SC=""; [ $scope = mlp ] && { T=_mlp_lr1.5e-5; SC="--wq-scope mlp"; }
-      X=""; [ $scope = all ] && X="$CURVE"                            # validation curve (Figure 4) on the all-weights runs
+      X=""; [ $scope = all ] && X="$CURVE"                            # validation curve on the all-weights runs
       [ $v = w16 ] && [ $wq$scope != rtn_asymmlp ] && X="$X --save-w4"   # 4-bit weights reused by the ablation and the decoder
       job result_${wq}_v${v}_k96_both${T}.json      "$LR --wq $wq --verifier $v $SC --stage both --lr 1.5e-5 --tag $T --save-corr --save-alpha $X"
       job result_${wq}_v${v}_k96_step2only${T}.json "$LR --wq $wq --verifier $v $SC --stage step2only --lr 1.5e-5 --tag $T"
     done
-    job result_${wq}_v${v}_k96_both_lr1.5e-4.json "$LR --wq $wq --verifier $v --stage both --lr 1.5e-4 --tag _lr1.5e-4 $CURVE"   # Figure 4, earlier lr
+    job result_${wq}_v${v}_k96_both_lr1.5e-4.json "$LR --wq $wq --verifier $v --stage both --lr 1.5e-4 --tag _lr1.5e-4 $CURVE"   # validation curve, earlier lr
   done
 done
 run_queue "$Q"

@@ -1,4 +1,4 @@
-"""Collect every result into results/SUMMARY.md and compare them with the report (Tables 2, 3 and 7).
+"""Collect every result into results/SUMMARY.md and compare them with the report (main results and correction-form ablation).
 
   python scripts/summarize.py [results/lowrank] [--no-check]
 """
@@ -6,14 +6,12 @@ import glob, json, os, sys, random
 
 RES = next((a for a in sys.argv[1:] if not a.startswith("--")), os.environ.get("LOWRANK_RESULTS", "results/lowrank"))
 CHECK = "--no-check" not in sys.argv
-# Report Table 3 (one RTX 3090, torch 2.x). Keys: (draft, scope suffix, verifier, stage) -> rejection (%).
-T3 = {("gptq", ""): ((6.369, 6.180, 6.254, 6.017), (6.375, 6.175, 6.269, 6.031)),
+# Main results of the report (one RTX 3090, torch 2.x). Keys: (draft, scope suffix, verifier, stage) -> rejection (%).
+MAIN = {("gptq", ""): ((6.369, 6.180, 6.254, 6.017), (6.375, 6.175, 6.269, 6.031)),
       ("rtn_asym", ""): ((10.443, 6.601, 9.190, 6.429), (10.465, 6.602, 9.200, 6.390)),
       ("gptq", "_mlp"): ((5.831, 5.723, 5.753, 5.591), (5.851, 5.731, 5.776, 5.601)),
       ("rtn_asym", "_mlp"): ((9.689, 6.124, 8.396, 5.924), (9.698, 6.133, 8.409, 5.858))}
-# Report Table 2: the RTN block of Table 3 from a separate training run of the same configuration.
-T2 = {"w16": (10.443, 6.601, 9.221, 6.420), "w8": (10.465, 6.602, 9.229, 6.398)}
-EXPECTED = {(wq, sc, v, st): vals[i][j] for (wq, sc), vals in T3.items() for i, v in enumerate(("w16", "w8"))
+EXPECTED = {(wq, sc, v, st): vals[i][j] for (wq, sc), vals in MAIN.items() for i, v in enumerate(("w16", "w8"))
             for j, st in enumerate(("no_rotation", "step1", "step2", "steps1+2"))}
 TOL = 0.02
 
@@ -27,7 +25,7 @@ def tol(wq, st):
     return 0.05 if st == "step2" else TOL
 
 
-# Correction-form ablation (report Table 7, RTN draft, W16KV8, one H100). RTN rows only: the GPTQ draft's rounding
+# Correction-form ablation (RTN draft, W16KV8, one H100). RTN rows only: the GPTQ draft's rounding
 # depends on the GPU. Rows with distillation get a wider tolerance.
 EXPECTED_CP = {
     ("orth", "step1", "act"): 6.601, ("orth", "step2", "act"): 9.208, ("orth", "steps1+2", "act"): 6.418,
@@ -93,7 +91,7 @@ for wq, lab in (("gptq", "GPTQ"), ("rtn_asym", "RTN")):
                        f"{100 * (1 - r['steps1+2']['rejection'] / r['no_rotation']['rejection']):.1f}% vs no correction.")
 out.append("")
 
-# 2. Validation curves (report Figure 4)
+# 2. Validation curves (learning rate)
 cur = {(wq, v, lr): load(f"result_{wq}_v{v}_k96_both_lr{lr}.json") for wq in ("gptq", "rtn_asym") for v in ("w16", "w8")
        for lr in ("1.5e-5", "1.5e-4")}
 if any(r and "train_curve" in r for r in cur.values()):
@@ -173,7 +171,7 @@ if glob.glob(os.path.join(RES, "result_*_lowrank_free_*.json")):
             vals = {wq: (cp_result(wq, param, suffix, gram, run) or {}).get(key) for wq in ("gptq", "rtn_asym")}
             out.append(f"| {label} | {fmt(vals['gptq'])} | {fmt(vals['rtn_asym'])} |")
             if vals["rtn_asym"] and "@" not in run and (param, key, gram) in EXPECTED_CP:
-                checks.append((f"Table 7 RTN {title.split(' ')[0]} {label}", vals["rtn_asym"]["rejection"],
+                checks.append((f"Correction form, RTN, {title.split(' ')[0]} {label}", vals["rtn_asym"]["rejection"],
                                EXPECTED_CP[(param, key, gram)], TOL if key == "step1" else 0.05))
     out.append("")
 
@@ -203,14 +201,6 @@ if ex:
                        f"{r['steps1+2']['rejection']:.3f} | {r['steps1+2']['rejection'] - r['step1']['rejection']:+.3f} |")
     out.append("")
 
-# Table 2 is checked against the same runs as the RTN block of Table 3
-for v, vals in T2.items():
-    both, s2 = (load(f"result_rtn_asym_v{v}_k96_{stage}_lr1.5e-5.json") or {} for stage in ("both", "step2only"))
-    for st, want in zip(("no_rotation", "step1", "step2", "steps1+2"), vals):
-        got = (s2 if st == "step2" else both).get(st)
-        if got:
-            checks.append((f"Table 2 {v.upper()}KV8, {st}", got["rejection"], want, tol("rtn_asym", st)))
-
 # Check against the report
 if CHECK and checks:
     out.append("## Check against the report\n")
@@ -220,7 +210,7 @@ if CHECK and checks:
         ok &= good
         out.append(f"- {'PASS' if good else 'DIFF'} {name}: {got:.3f} (report {want:.3f}, ±{t})")
     out.append(f"\n**{'All checked numbers match the report' if ok else 'Some numbers differ from the report'}** "
-               f"(Tables 2, 3 and 7; tolerance ±{TOL} pt, ±0.05 pt for runs with Step 2 from identity or a G = I start, "
+               f"(main results and correction-form ablation; tolerance ±{TOL} pt, ±0.05 pt for runs with Step 2 from identity or a G = I start, "
                "±0.08 pt for the uncorrected GPTQ draft and ±0.06 pt for the corrected ones, since GPTQ rounding varies with the GPU).\n")
 
 text = "\n".join(out)
