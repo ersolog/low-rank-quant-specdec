@@ -30,33 +30,31 @@ pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128 && p
 ./run_all.sh --full     # the above + all ablations
 ```
 
-`results/SUMMARY.md` ends with a PASS/DIFF check of every number against the report's Table 3 (and Table 7 after
+`results/SUMMARY.md` ends with a PASS/DIFF check of every number against the report's Tables 2 and 3 (and Table 7 after
 `--full`). Setup details, smaller and larger runs, and how to run single experiments are under [Quick start](#quick-start).
 
 | In the report | Produced by | Output |
 |---|---|---|
+| Table 2: teacher-forced rejection and KL, RTN draft (a separate training run of Table 3's RTN block) | `run_all.sh`, phase 1 | `results/SUMMARY.md` §1, RTN rows |
 | Table 3: teacher-forced rejection and KL (GPTQ and RTN drafts, all weights and MLP only, W16KV8 and W8KV8; none, Step 1, Step 2 from identity, Steps 1 and 2) | `run_all.sh`, phase 1 | `results/SUMMARY.md` §1, `results/lowrank/result_*.json` |
 | Figure 4: validation rejection during Step 2, lr 1.5e-5 vs 1.5e-4 | `run_all.sh`, phase 1 + figures | `figures/valcurves.pdf`, `results/SUMMARY.md` §2 |
 | Tables 4 and 7: correction form (rotation, free low rank, dense multiplicative, dense additive) and the G = I control | `run_all.sh --full`, phase 3b (the dense rows need an 80 GB GPU) | `results/SUMMARY.md` §5 |
-| Table 2: rejection in the reference decoder's harness (clip-searched RTN draft) | `run_all.sh --decoding` | `results/DECODING.md` |
+| Earlier result, Table 2 in report versions before 13 December: rejection in the reference decoder's harness (clip-searched RTN draft) | `run_all.sh --decoding` | `results/DECODING.md` |
 | Figure 2 and Table 6: acceptance and accepted length in real decoding | `run_all.sh --decoding` | `figures/decoding_acceptance.pdf`, `results/DECODING.md` |
 | Figure 3: tokens/s vs draft length | `run_all.sh --decoding` | `figures/decoding_tps.pdf`, `results/DECODING.md` |
 | Table 8: time per speculative round | `run_all.sh --decoding` | `results/DECODING.md` |
 | Throughput gain, rotated vs unrotated (16 / 48 / 96 pairs and best-two-seed selections) | `run_all.sh --decoding` | `results/DECODING.md` |
 | Demo GIF (replays the recorded run, no GPU needed) | `python decoding/throughput/render_demo.py --out specdec-demo.gif` | `figures/specdec-demo.gif` |
-| Contribution of each step (Section 7.1) | from Table 3 | `results/SUMMARY.md` §1 |
+| Contribution of each step (Section 4) | from Table 2 | `results/SUMMARY.md` §1 |
 
 ### What `run_all.sh` does not regenerate
 
-Checked against the 11 December draft of the report:
+Checked against the 13 December version of the report:
 
 | In the report | Why |
 |---|---|
 | Dense rows of Tables 4 and 7 | need an 80 GB GPU; `--full` skips them on smaller ones |
-| Llama-3.1-8B-Instruct results (Table 6 reference in Section 7.1) | code and results are not in this repository |
-| QuantSpec native-engine reproduction and headroom bounds (21.4%, 9.7%) | run in the QuantSpec authors' engine, not in this repository |
-| +35% on one demo passage at lr 1.5 × 10⁻⁵ | recording not in this repository; the +28% recording is |
-| +22.61% throughput in the abstract | a selection of the two best seeds per passage; the sweep reports this kind of selection and the all-seed average side by side |
+| +22.61% throughput | a selection of the two best seeds per passage; the sweep reports this kind of selection and the all-seed average side by side |
 
 ## Compute and expected variation
 
@@ -82,8 +80,11 @@ Figures 2 to 4), an H100 (Tables 4 and 7) and an L40S (throughput gain and demo)
 ## Results
 
 Held-out first-proposal rejection (%), 32 WikiText-2 test windows × 1,024 tokens, teacher-forced, W4KV4 draft
-(report Table 3, one RTX 3090). Lower is better. `run_all.sh` checks every value of Table 3 against its own runs
-(tolerances under [Notes](#notes)).
+(report Table 3, one RTX 3090). Lower is better. `run_all.sh` checks every rejection value of Tables 2 and 3 against its
+own runs (tolerances under [Notes](#notes)).
+
+The report's Table 2 is a separate training run of the RTN, all-weights block, so its Step 2 rows differ slightly: Steps 1
+and 2 give 6.420 (W16KV8) and 6.398 (W8KV8), and Step 2 from identity gives 9.221 and 9.229.
 
 | Draft | Correction | W16KV8 verifier | W8KV8 verifier |
 |---|---|---|---|
@@ -124,7 +125,7 @@ pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements.txt
 
 ./run_all.sh --quick     # smoke test of the whole pipeline with tiny sizes (~45 min on four GPUs)
-./run_all.sh             # Table 3 and Figure 4: ~6.5 GPU-hours
+./run_all.sh             # Tables 2 and 3, Figure 4: ~6.5 GPU-hours
 ./run_all.sh --full      # + Table 7 and further ablations (seeds, rank, projection subsets, batch / loss / on-policy)
 ```
 
@@ -178,9 +179,10 @@ runs them after the main table, because most of them decode with the corrections
 - **Throughput gain.** `measure.py` pools 8 passages × n seeds. `DECODING.md` gives the average over all seeds, and separately
   the gain after keeping the two best seeds of each passage. The second number is selected after measuring, so it
   overstates the average effect.
-- **Table 2 settings.** The W16KV8 rows use 96 coordinates on five projection types and 100 Step 2 updates. The W8KV8 rows
+- **Earlier rejection results.** Report versions before 13 December used this decoder's own rejection results as Table 2
+  (9.658 → 6.627 with W16KV8, 9.527 → 6.450 with W8KV8). They are still reproduced here. The W16KV8 rows use 96 coordinates on five projection types and 100 Step 2 updates. The W8KV8 rows
   use 32 coordinates on all seven types and 180 updates. Both use lr 1.5 × 10⁻⁴ and a clip-searched RTN draft, so they
-  are not comparable with Table 3 row by row.
+  are not comparable with Tables 2 and 3 row by row.
 
 ```bash
 # throughput with and without rotations only (fits the corrections first; 16 pairs)
@@ -200,7 +202,7 @@ python decoding/throughput/measure.py --specdec decoding/specdec --seeds 2 --lea
 | `scripts/check_windows.py` | checks the tokenized data windows against reference hashes |
 | `scripts/plot_*.py`, `scripts/summarize.py` | figures and `results/SUMMARY.md` |
 | `tests/test_lowrank.py` | 40 unit tests: quantizers, rotation algebra, Procrustes optimality, correction forms, least-squares fits, the G = I control, losses, schedules, accepted-length formula, batching and on-policy gradients on a tiny model |
-| `decoding/specdec/` | reference decoder (`paper/runtime.py`), its rotation fitting (`paper/run.py`, `distill/`), the W8KV8 runs of Table 2 (`ablation/`), accepted length (`distill/acc_runtime.py`), tokens/s vs draft length (`distill/tps.py`) |
+| `decoding/specdec/` | reference decoder (`paper/runtime.py`), its rotation fitting (`paper/run.py`, `distill/`), the W8KV8 runs of the earlier rejection results (`ablation/`), accepted length (`distill/acc_runtime.py`), tokens/s vs draft length (`distill/tps.py`) |
 | `decoding/throughput/` | rotated vs unrotated throughput (`measure.py`), event timing (`timed_runtime.py`), demo (`render_demo.py`) |
 | `decoding/latency/` | time per speculative round by component |
 | `decoding/{prepare,plot,summarize}.py`, `run_decoding.sh` | prompts, figures, `results/DECODING.md`, job list |

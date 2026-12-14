@@ -1,4 +1,4 @@
-"""Report Table 2, W8KV8 rows, with ablate.py's own functions.
+"""Reference-harness rejection, W8KV8 rows (Table 2 in report versions before 13 December), with ablate.py's own functions.
 
   No rotation   baseline
   Step 1 only   cal16        Procrustes fit

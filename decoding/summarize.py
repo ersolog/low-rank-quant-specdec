@@ -42,9 +42,9 @@ def missing(what):
     out.append(f"_{what}: no result (see logs/)._")
 
 
-# Table 2
-out.append("## Table 2: rejection in the reference decoder's harness\n")
-table(["Verifier", "Method", "Rejection (%)", "Report", "KL", "Report"])
+# Reference decoder's harness (Table 2 in earlier versions of the report)
+out.append("## Rejection in the reference decoder's harness (earlier result, Table 2 in report versions before 13 December)\n")
+table(["Verifier", "Method", "Rejection (%)", "Earlier report", "KL", "Earlier report"])
 rows = {"w16": {}, "w8": {}}
 fp, idn = load("ref_lr1.5e-4/first_proposal.json"), load("ref_step2only/first_proposal.json")
 for key in T2["w16"]:
@@ -61,8 +61,8 @@ for ver in ("w16", "w8"):
         name = names.get(key, key)
         row(ver.upper() + "KV8", name, f"{got[0]:.3f}" if got else "–", f"{rej:.3f}", f"{got[1]:.5f}" if got else "–", f"{kl:.5f}")
         if got:      # distillation at lr 1.5e-4 overshoots and its end point moves with the GPU
-            checks.append((f"Table 2 {ver.upper()}KV8 {name}", got[0], rej, 0.15 if "2" in name else 0.02))
-out.append("\nBoth halves use a clip-searched RTN draft, so they differ from Table 3 (plain RTN). The W16KV8 rows use 96 "
+            checks.append((f"Reference harness {ver.upper()}KV8 {name} (earlier report)", got[0], rej, 0.15 if "2" in name else 0.02))
+out.append("\nBoth halves use a clip-searched RTN draft, so they differ from Tables 2 and 3 (plain RTN, lr 1.5e-5). The W16KV8 rows use 96 "
            "coordinates on five projection types and 100 Step 2 updates; the W8KV8 rows use 32 coordinates on all seven "
            "types and 180 updates. Step 2 runs at lr 1.5e-4 in both.\n")
 

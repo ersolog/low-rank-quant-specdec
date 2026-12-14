@@ -5,7 +5,7 @@
 #   ./run_all.sh --quick    smoke test of the whole pipeline with tiny sizes (~45 min on four GPUs, numbers are meaningless)
 #   ./run_all.sh --full     main results + ablations: seeds, rank k, projection subsets, distillation sweep, correction form
 #                           (several GPU-hours; the dense correction-form rows need an 80 GB GPU and are skipped otherwise)
-#   ./run_all.sh --decoding main results + real decoding: Table 2, Figures 2-3, Tables 6 and 8, throughput gain, demo
+#   ./run_all.sh --decoding main results + real decoding: reference-harness rejection, Figures 2-3, Tables 6 and 8, throughput gain, demo
 #                           (--full includes it; timings need otherwise idle GPUs)
 #   GPUS=0,1 ./run_all.sh   choose GPUs (default: all visible). PYTHON=/path/to/python to pick an interpreter.
 #

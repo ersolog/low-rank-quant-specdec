@@ -1,4 +1,4 @@
-# Decoding experiments (Table 2, Figures 2 and 3, Tables 6 and 8, throughput gain, demo). Sourced by run_all.sh
+# Decoding experiments (reference-harness rejection, Figures 2 and 3, Tables 6 and 8, throughput gain, demo). Sourced by run_all.sh
 # (--decoding or --full) after phase 1, whose 4-bit weights and corrections it decodes with. Uses run_all.sh's queue:
 # one job per GPU, so timings are not disturbed by other jobs of this script; keep the GPUs free of other work.
 DEC=${OUT%/lowrank}/decoding; WORK=$DEC/work; mkdir -p "$DEC" "$WORK"
@@ -19,7 +19,7 @@ for t in paper/test_runtime distill/test_distill distill/test_identity; do
   CUDA_VISIBLE_DEVICES=${GPU_LIST[0]} $PY $DR/$t.py > logs/decoding_$(basename $t).log 2>&1 || log "  $t FAILED (see logs)"
 done
 
-log "decoding 2/4: Table 2 (W8KV8 rows), reference decoder's Step 1, accepted length (Figure 2, Table 6)"
+log "decoding 2/4: reference-harness rejection (W8KV8 rows), reference decoder's Step 1, accepted length (Figure 2, Table 6)"
 : > "$Q"
 ck() { echo "$OUT/$1_vw16_k96_both${2:-}_lr1.5e-5"; }                    # checkpoint path: ck <w4_gptq|corr_gptq|...> [_mlp]
 djob ref_step1/completed.json "$PY $DR/paper/run.py --stage calibrate $CAL --output $DEC/ref_step1"
@@ -30,14 +30,14 @@ for d in "gptq gptq " "gptqmlp gptq _mlp" "rtn rtn_asym "; do
 done
 run_queue "$Q"
 
-log "decoding 3/4: reference decoder's Step 2 at lr 1.5e-4 (Table 2, W16KV8 rows) and 1.5e-5"
+log "decoding 3/4: reference decoder's Step 2 at lr 1.5e-4 (reference-harness W16KV8 rows) and 1.5e-5"
 : > "$Q"
 # The decoder's own draft-length tuning is not used in the report, so it is cut to one prompt and one length.
 djob ref_lr1.5e-4/completed.json "$PY $DR/distill/run.py --stage all $DST --learning-rate 1.5e-4 --initialization $DEC/ref_step1/rotations_fp16.pt --tuning-prompts 1 --tuning-repeats 1 --depths 8 --output $DEC/ref_lr1.5e-4"
 djob ref_lr1.5e-5/completed.json "$PY $DR/distill/run.py --stage train $DST --learning-rate 1.5e-5 --initialization $DEC/ref_step1/rotations_fp16.pt --output $DEC/ref_lr1.5e-5"
 run_queue "$Q"
 
-log "decoding 4/4: Step 2 only (Table 2), throughput (Figure 3, rotated vs unrotated), round timing (Table 8)"
+log "decoding 4/4: Step 2 only (reference harness), throughput (Figure 3, rotated vs unrotated), round timing (Table 8)"
 : > "$Q"
 djob ref_step2only/completed.json "$PY $DR/distill/identity.py --reference $DEC/ref_lr1.5e-4 --initialization $DEC/ref_step1/rotations_fp16.pt --output $DEC/ref_step2only"
 for lr in 1.5e-5 1.5e-4; do                                          # 8 passages x 12 (6) seeds; 2 and 6 seeds are subsets

@@ -1,4 +1,4 @@
-"""Collect every result into results/SUMMARY.md and compare them with the report (Tables 3 and 7).
+"""Collect every result into results/SUMMARY.md and compare them with the report (Tables 2, 3 and 7).
 
   python scripts/summarize.py [results/lowrank] [--no-check]
 """
@@ -11,6 +11,8 @@ T3 = {("gptq", ""): ((6.369, 6.180, 6.254, 6.017), (6.375, 6.175, 6.269, 6.031))
       ("rtn_asym", ""): ((10.443, 6.601, 9.190, 6.429), (10.465, 6.602, 9.200, 6.390)),
       ("gptq", "_mlp"): ((5.831, 5.723, 5.753, 5.591), (5.851, 5.731, 5.776, 5.601)),
       ("rtn_asym", "_mlp"): ((9.689, 6.124, 8.396, 5.924), (9.698, 6.133, 8.409, 5.858))}
+# Report Table 2: the RTN block of Table 3 from a separate training run of the same configuration.
+T2 = {"w16": (10.443, 6.601, 9.221, 6.420), "w8": (10.465, 6.602, 9.229, 6.398)}
 EXPECTED = {(wq, sc, v, st): vals[i][j] for (wq, sc), vals in T3.items() for i, v in enumerate(("w16", "w8"))
             for j, st in enumerate(("no_rotation", "step1", "step2", "steps1+2"))}
 TOL = 0.02
@@ -201,16 +203,24 @@ if ex:
                        f"{r['steps1+2']['rejection']:.3f} | {r['steps1+2']['rejection'] - r['step1']['rejection']:+.3f} |")
     out.append("")
 
+# Table 2 is checked against the same runs as the RTN block of Table 3
+for v, vals in T2.items():
+    both, s2 = (load(f"result_rtn_asym_v{v}_k96_{stage}_lr1.5e-5.json") or {} for stage in ("both", "step2only"))
+    for st, want in zip(("no_rotation", "step1", "step2", "steps1+2"), vals):
+        got = (s2 if st == "step2" else both).get(st)
+        if got:
+            checks.append((f"Table 2 {v.upper()}KV8, {st}", got["rejection"], want, tol("rtn_asym", st)))
+
 # Check against the report
 if CHECK and checks:
     out.append("## Check against the report\n")
     ok = True
-    for name, got, want, tol in checks:
-        good = abs(got - want) <= tol
+    for name, got, want, t in checks:
+        good = abs(got - want) <= t
         ok &= good
-        out.append(f"- {'PASS' if good else 'DIFF'} {name}: {got:.3f} (report {want:.3f}, ±{tol})")
+        out.append(f"- {'PASS' if good else 'DIFF'} {name}: {got:.3f} (report {want:.3f}, ±{t})")
     out.append(f"\n**{'All checked numbers match the report' if ok else 'Some numbers differ from the report'}** "
-               f"(Table 3 and Table 7; tolerance ±{TOL} pt, ±0.05 pt for runs with Step 2 from identity or a G = I start, "
+               f"(Tables 2, 3 and 7; tolerance ±{TOL} pt, ±0.05 pt for runs with Step 2 from identity or a G = I start, "
                "±0.08 pt for the uncorrected GPTQ draft and ±0.06 pt for the corrected ones, since GPTQ rounding varies with the GPU).\n")
 
 text = "\n".join(out)

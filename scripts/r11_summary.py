@@ -1,5 +1,5 @@
 """Summarize R11 distillation sweep: Step 1 -> Steps 1+2 held-out rejection per config, with paired bootstrap CI of the change.
-Reported (SpecDec.pdf Table 2): W16KV8 6.627 -> 6.904 (+0.277), W8KV8 6.682 -> 6.450 (-0.232).
+Earlier report version (reference harness): W16KV8 6.627 -> 6.904 (+0.277), W8KV8 6.682 -> 6.450 (-0.232).
   python scripts/r11_summary.py results/lowrank
 """
 import glob, json, sys, os
